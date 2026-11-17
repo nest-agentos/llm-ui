@@ -9,6 +9,7 @@ interface JournalHost {
 /** Delegate persistence to the host's existing ledger, preserving its single ownership. */
 export async function registerOperation(host: JournalHost, record: OperationRecord): Promise<boolean> {
     const started = Date.now(), metadata = {operationId: record.context.operationId, kind: record.kind, stage: 'register' as const};
+    diagnoseOperation(host.onDiagnostic, {...metadata, result: 'started'}, started);
     try {
         await host.operations.register(record);
         const saved = host.operations.getSnapshot().find(item => item.context.operationId === record.context.operationId);

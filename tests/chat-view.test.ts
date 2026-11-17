@@ -16,6 +16,25 @@ vi.mock('@nestos/mdxeditor', async importOriginal => ({
     DefaultPrintService: class { async printFromHtml() {} destroy() {} },
 }));
 const views: ChatView[] = [];
+it('folds explicitly labelled text, preserves disclosure state and keeps the original copyable', async () => {
+    const host = fixture(), rules = '<script>literal</script>\nProject rules';
+    const message = {id: 'context', revision: 0, role: 'user' as const, state: 'complete' as const,
+        parts: [{id: 'rules', kind: 'markdown' as const, text: rules, disclosureLabel: 'Project instructions'}]};
+    host.publish({messages: [message]}); await host.open();
+    const selector = '[data-message-id=context] .llm-chat__part details';
+    await vi.waitFor(() => expect(host.host.querySelector(selector)?.textContent).toContain(rules));
+    const details = host.host.querySelector<HTMLDetailsElement>(selector)!;
+    expect(details.open).toBe(false); expect(details.querySelector('summary')?.textContent).toBe('Project instructions');
+    expect(details.querySelector('script')).toBeNull(); details.open = true; details.dispatchEvent(new Event('toggle'));
+    host.publish({messages: [message, user('Actual request')]});
+    await vi.waitFor(() => expect(host.host.querySelector(selector)).toBe(details)); expect(details.open).toBe(true);
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText}});
+    try {
+        host.host.querySelector<HTMLButtonElement>('[data-message-id=context] [data-chat-action=copy]')!.click();
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(rules));
+    } finally {delete (navigator as any).clipboard;}
+});
 it('releases the shared input resize listener when host header initialization fails', async () => {
     const added = vi.spyOn(globalThis, 'addEventListener'), removed = vi.spyOn(globalThis, 'removeEventListener');
     const host = fixture({mountHeader: () => {throw new Error('HEADER_UNAVAILABLE');}});
@@ -366,6 +385,20 @@ describe('conversation content search integration', () => {
 });
 
 describe('submission acceptance and recovery', () => {
+    it('shows submission progress before a slow registration finishes without dispatching unsaved input', async () => {
+        const saved = deferred<void>(), diagnostic = vi.fn();
+        const operations = createOperationLedger({save: vi.fn().mockImplementationOnce(() => saved.promise)});
+        const send = vi.fn(async (_input, context) => ({status: 'accepted' as const, operationId: context.operationId}));
+        const host = fixture({operations, onDiagnostic: diagnostic, actions: {send, reconcile: vi.fn()}}), view = await host.open();
+        view.setText('Private input'); const submitting = view.submit();
+        expect(host.host.querySelector('.llm-chat__operations [role=status]')?.textContent).toBe('提交中');
+        expect(diagnostic).toHaveBeenCalledWith(expect.objectContaining({stage: 'register', result: 'started', durationMs: expect.any(Number)}));
+        expect(operations.getSnapshot()).toEqual([]); expect(send).not.toHaveBeenCalled();
+        view.setText('Later input'); saved.resolve(); await submitting;
+        expect(send).toHaveBeenCalledOnce(); expect(view.getDraft().text).toBe('Later input');
+        expect(host.host.querySelector('.llm-chat__operations [role=status]')).toBeNull();
+        expect(JSON.stringify(diagnostic.mock.calls)).not.toContain('Private input');
+    });
     it('reports registration failures without logging operation content or dispatching the action', async () => {
         const diagnostic = vi.fn(), send = vi.fn();
         const operations = createOperationLedger({save: async () => {throw new Error('Private persistence details');}});

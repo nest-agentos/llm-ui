@@ -431,7 +431,12 @@ export class ChatController implements ChatView {
     }
     private renderOperations(): void {
         this.operationStatus.replaceChildren();
-        for (const record of this.visibleRecords()) {
+        const records = this.visibleRecords();
+        if (this.registering && !records.some(record => record.context.operationId === this.registering)) {
+            const row = element('p', undefined, this.t('pending')); row.setAttribute('role', 'status');
+            row.dataset.operationId = this.registering; this.operationStatus.append(row);
+        }
+        for (const record of records) {
             if (record.status === 'accepted') continue;
             const row = element('p', undefined, `${this.t(record.status === 'submitting' ? 'pending' : record.status)} ${record.message ?? ''}`);
             row.dataset.operationId = record.context.operationId;
@@ -522,11 +527,11 @@ export class ChatController implements ChatView {
     }
     private async register(record: OperationRecord, options: ChatOptions): Promise<boolean> {
         if (record.kind === 'send' || record.kind === 'command') this.registering = record.context.operationId;
-        if (!this.closed) this.updateAvailability();
+        if (!this.closed) {this.renderOperations(); this.updateAvailability();}
         try {return await registerOperation(options, {...record, submittedAt: record.submittedAt ?? Date.now()});}
         finally {
             if (this.registering === record.context.operationId) this.registering = undefined;
-            if (!this.closed) this.updateAvailability();
+            if (!this.closed) {this.renderOperations(); this.updateAvailability();}
         }
     }
     private async dispatch(context: OperationContext, kind: ActionName, input: JsonValue, action: (context: OperationContext) => Promise<OperationReceipt>,

@@ -1,6 +1,6 @@
 .llm-chat__input-status { min-width: 0; max-width: 150px; flex: 0 1 auto; color: var(--llm-color-text-secondary, #777); font-size: 11px; }
 .llm-chat__input-status[hidden] { display: none; }
-.llm-chat__input-status-summary { display: flex; align-items: center; gap: 6px; min-height: 32px; min-width: 0; padding: 0 2px; cursor: pointer; list-style: none; touch-action: manipulation; }
+.llm-chat__input-status-summary { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-height: 32px; min-width: 0; padding: 0 2px; cursor: pointer; list-style: none; touch-action: manipulation; }
 .llm-chat__input-status-summary::-webkit-details-marker { display: none; }
 .llm-chat__input-status-summary:focus-visible { outline: 2px solid var(--llm-chat-accent, #526bdf); outline-offset: 1px; border-radius: 4px; }
 .llm-chat__input-status-item { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
@@ -16,7 +16,7 @@
 .llm-chat__input-status:not([open]) > .llm-chat__input-status-details { display: none; }
 .llm-chat__input-status-details dt, .llm-chat__input-status-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 @media (max-width: 480px) {
-    .llm-chat__input-status { max-width: 110px; }
+    .llm-chat__input-status { flex: 0 1 110px; min-width: 40px; max-width: 110px; }
     .llm-chat__input-status-summary { gap: 4px; }
     .llm-chat__input-status-details { grid-template-columns: minmax(0, 1fr); gap: 4px; }
     .llm-chat__input-status-details dd { margin-block-end: 6px; }

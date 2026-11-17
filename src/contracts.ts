@@ -22,7 +22,7 @@ export interface ImageEditingPort {
 export interface MessageTarget { readonly messageId: string; readonly expectedRevision: number }
 export type ToolState = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown';
 export type MessagePart =
-    | { readonly id: string; readonly kind: 'markdown' | 'reasoning'; readonly text: string }
+    | { readonly id: string; readonly kind: 'markdown' | 'reasoning'; readonly text: string; readonly disclosureLabel?: string }
     | { readonly id: string; readonly kind: 'json'; readonly value: JsonValue; readonly label?: string }
     | { readonly id: string; readonly kind: 'tool'; readonly name: string; readonly summary: string;
         readonly state: ToolState; readonly detail?: string }
@@ -140,7 +140,7 @@ export interface OperationDiagnostic {
     readonly operationId: string;
     readonly kind: OperationKind;
     readonly stage: 'prepare' | 'register' | 'dispatch' | 'receipt' | 'reconcile';
-    readonly result: 'success' | 'failed' | OperationReceipt['status'];
+    readonly result: 'started' | 'success' | 'failed' | OperationReceipt['status'];
     readonly durationMs: number;
     readonly code?: string;
 }

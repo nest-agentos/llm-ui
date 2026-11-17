@@ -193,7 +193,7 @@ ChatBinding 的 `setActive?(active)` 和 `release?()` 由库调用；初始化�
 
 产品可设 `inputPresentation: 'host'`，由既有宿主准备流程打开参数表单，输入区不展开 JSON 编辑器；独立视图默认保留内联编辑。目录 `autoSelectFirst: false` 要求宿主恢复偏好或用户明确选择，不自动选择首项。
 
-`ConversationSnapshot.composerIndicators` accepts optional host-owned `{id, label, value, detail?, tone?, progress?}` observations. The composer shows indicators inline beside the attachment control; optional normalized progress draws a segmented meter, with null distinguishing unknown occupancy from zero. Touch and keyboard users can expand the bounded details panel above the action row. Snapshot updates preserve the input DOM, draft and disclosure state; replacing a binding clears old indicators. The library does not interpret account, quota, cost or context policies and does not fetch data or change send availability.
+`ConversationSnapshot.composerIndicators` accepts optional host-owned `{id, label, value, detail?, tone?, progress?}` observations. The composer shows indicators inline beside the attachment control; optional normalized progress draws a segmented meter, with null distinguishing unknown occupancy from zero. Mobile layouts keep observations, selectors and actions on one row, abbreviating long values and names while retaining the full details and picker options. Touch and keyboard users can expand the bounded details panel above the action row. Snapshot updates preserve the input DOM, draft and disclosure state; replacing a binding clears old indicators. The library does not interpret account, quota, cost or context policies and does not fetch data or change send availability.
 
 ## Optional OCR and grouped tool output
 

@@ -78,8 +78,8 @@ export class PartView {
             this.markdown.usePlugin(new AssetResolverPlugin());
             for (const plugin of configured?.plugins ?? []) this.markdown.usePlugin(plugin);
             this.content = element('div');
-            if (part.kind === 'reasoning') {
-                const details = element('details'), summary = element('summary', undefined, this.t('reasoning'));
+            if (part.kind === 'reasoning' || part.disclosureLabel) {
+                const details = element('details'), summary = element('summary', undefined, part.disclosureLabel ?? this.t('reasoning'));
                 summary.dataset.searchExclude = ''; details.append(summary, this.content);
                 this.element.append(details);
                 this.registerDisclosure(details, part, context);
