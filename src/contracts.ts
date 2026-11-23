@@ -246,6 +246,7 @@ export interface ComposerAttachmentMenuContext {
 }
 export interface ComposerAttachmentMenuAction extends MessageAction {readonly icon?: string}
 export interface ChatOptions {
+    readonly savedPrompts?: import('./saved-prompts').SavedPromptsPort;
     readonly onContentSelection?: (selection: import('@nestos/mdxeditor').ContentSelection, signal: AbortSignal) => Promise<void>;
     /** Enable OCR review by supplying recognition; connection policy stays with the host. */
     readonly ocr?: import('./ocr').OcrPort;
@@ -299,7 +300,7 @@ export interface ChatOptions {
 /** Replace host capabilities without replacing the view's layout or input DOM. */
 export type ChatBinding = Pick<ChatOptions, 'source' | 'actions' | 'operations' | 'saveDraft' | 'onDraftChange'
     | 'ocr' | 'markdown' | 'assets' | 'onOpenResource' | 'upload' | 'imageEditing' | 'searchResources' | 'renderers'
-    | 'resolveSubmissionMode' | 'mountHeader' | 'mountToolbar' | 'mountComposerMenu' | 'mountComposerStart' | 'attachmentMenu' | 'inputPresentation' | 'validateInput' | 'setActive' | 'release' | 'plugins' | 'disclosure' | 'messageActions' | 'attachmentActions' | 'promptHistoryPages'>;
+    | 'resolveSubmissionMode' | 'mountHeader' | 'mountToolbar' | 'mountComposerMenu' | 'mountComposerStart' | 'attachmentMenu' | 'inputPresentation' | 'validateInput' | 'setActive' | 'release' | 'plugins' | 'disclosure' | 'messageActions' | 'attachmentActions' | 'promptHistoryPages' | 'savedPrompts'>;
 export interface BindingDiagnostic {
     readonly operationId: string;
     readonly stage: 'flush' | 'subscribe' | 'commit' | 'cleanup';

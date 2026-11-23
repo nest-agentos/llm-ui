@@ -16,6 +16,37 @@ vi.mock('@nestos/mdxeditor', async importOriginal => ({
     DefaultPrintService: class { async printFromHtml() {} destroy() {} },
 }));
 const views: ChatView[] = [];
+it('opens current message history without dispatching and fills the input on selection', async () => {
+    const send = vi.fn(), command = vi.fn(), host = fixture({actions: {send, command, reconcile: vi.fn()}});
+    host.publish({allowed: ['send', 'command'], commands: [], messages: [{id: 'actual', revision: 0, role: 'user', state: 'complete', timestamp: 1000,
+        parts: [{id: 'text', kind: 'markdown', text: 'previous input'}]}]});
+    const view = await host.open(); view.setText('/history');
+    host.host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    await vi.waitFor(() => expect(host.host.querySelector('.llm-composer-history > div')).not.toBeNull());
+    expect(send).not.toHaveBeenCalled(); expect(command).not.toHaveBeenCalled();
+    host.host.querySelector<HTMLButtonElement>('.llm-composer-history > div button')!.click();
+    expect(view.getDraft().text).toBe('previous input'); expect(send).not.toHaveBeenCalled();
+});
+it('saves and recalls prompts without dispatching them as messages', async () => {
+    const send = vi.fn(), command = vi.fn(), port = {listSaved: vi.fn(async () => ['saved text']), savePrompt: vi.fn(async () => {})};
+    const host = fixture({actions: {send, command, reconcile: vi.fn()}, savedPrompts: port});
+    host.publish({allowed: ['send', 'command'], commands: []}); const view = await host.open();
+    view.setText('/prompt saved text'); await view.submit();
+    expect(port.savePrompt).toHaveBeenCalledWith('saved text', expect.any(String)); expect(view.getDraft().text).toBe('');
+    view.setText('/prompt'); await view.submit();
+    [...host.host.querySelectorAll<HTMLButtonElement>('.llm-composer-history button')].find(button => button.textContent === 'saved text')!.click();
+    expect(view.getDraft().text).toBe('saved text'); expect(send).not.toHaveBeenCalled(); expect(command).not.toHaveBeenCalled();
+});
+it('closes the history panel when the conversation binding changes', async () => {
+    const first = fixture(), second = fixture();
+    first.publish({commands: [], messages: [{...user('first'), parts: [{id: 'text', kind: 'markdown', text: 'first message'}]}]});
+    second.publish({viewId: 'binding-2', commands: [], messages: [{...user('second'), id: 'second', parts: [{id: 'text', kind: 'markdown', text: 'second message'}]}]});
+    const view = await first.open(); view.setText('/history'); await view.submit();
+    expect(first.host.querySelector('.llm-composer-history')!.textContent).toContain('first message');
+    await view.replaceBinding(second.options); expect(first.host.querySelector<HTMLElement>('.llm-composer-history')!.hidden).toBe(true);
+    await view.submit(); expect(first.host.querySelector('.llm-composer-history')!.textContent).toContain('second message');
+    expect(first.host.querySelector('.llm-composer-history')!.textContent).not.toContain('first message');
+});
 it('folds explicitly labelled text, preserves disclosure state and keeps the original copyable', async () => {
     const host = fixture(), rules = '<script>literal</script>\nProject rules';
     const message = {id: 'context', revision: 0, role: 'user' as const, state: 'complete' as const,

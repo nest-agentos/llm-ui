@@ -22,6 +22,7 @@ export interface InputPlugin<Context extends InputPluginContext = InputPluginCon
     onKeyDown?(event: KeyboardEvent): boolean;
     onInput?(text: string, cursor: number): void;
     onBeforeSend?(text: string): boolean | void;
+    onBeforeRemoteSend?(text: string): boolean | void;
     onAfterSend?(text: string, sent: Sent): void;
     onFocus?(): void;
     onBlur?(): void;
@@ -59,6 +60,7 @@ export class InputPluginRegistry<Context extends InputPluginContext = InputPlugi
     }
     input(text: string, cursor: number): void {if (this.active) for (const plugin of this.items) this.invoke(plugin, 'input', () => plugin.onInput?.(text, cursor));}
     beforeSend(text: string): boolean {return this.active && this.items.every(plugin => this.invoke(plugin, 'before-send', () => plugin.onBeforeSend?.(text)) !== false);}
+    beforeRemoteSend(text: string): boolean {return this.active && this.items.every(plugin => this.invoke(plugin, 'before-remote-send', () => plugin.onBeforeRemoteSend?.(text)) !== false);}
     afterSend(text: string, sent: Sent): void {for (const plugin of this.items) this.invoke(plugin, 'after-send', () => plugin.onAfterSend?.(text, sent));}
     focus(): void {if (this.active) for (const plugin of this.items) this.invoke(plugin, 'focus', () => plugin.onFocus?.());}
     blur(): void {for (const plugin of this.items) this.invoke(plugin, 'blur', () => plugin.onBlur?.());}

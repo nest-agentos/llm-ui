@@ -332,7 +332,7 @@ export class Composer {
             if (!this.closed) {this.refreshImages(); this.changed(this.draft);}
         });
     }
-    update(snapshot: ConversationSnapshot, canSend: boolean): void {
+    update(snapshot: ConversationSnapshot, canSend: boolean, localCommand = false): void {
         if (this.closed) return;
         if (!this.observingResize) {
             globalThis.addEventListener('resize', this.resizeInput); this.observingResize = true; this.resizeInput();
@@ -347,7 +347,7 @@ export class Composer {
         this.targets.update(snapshot.callTargets, this.draft.target);
         this.arguments.update(this.targets.enabled ? this.targets.contract : snapshot.inputContract, this.draft.input, this.options.inputPresentation);
         this.renderSelectors();
-        const valid = this.validInput;
+        const valid = localCommand || this.validInput;
         this.send.disabled = !canSend || this.uploading || !valid;
         this.attachmentList.update(this.draft.attachments.length + this.uploads.size, this.uploads.size > 0, this.imageFailure || [...this.uploads.values()].some(upload => !!upload.error));
     }

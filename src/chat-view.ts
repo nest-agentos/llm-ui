@@ -23,6 +23,8 @@ import {registerOperation, settleOperation} from './operation-journal';
 import {getOperationCallInput} from './submission-input';
 import {ScrollController} from './scroll';
 import {PromptNavigator} from './prompt-navigation';
+import {ComposerHistory} from './composer-history';
+import {SavedPrompts} from './saved-prompts';
 import {assertBinding, BindingLifetime, BindingObservation, diagnoseBinding, replaceBindingOptions} from './binding';
 
 interface BindingChange {
@@ -46,6 +48,8 @@ export class ChatController implements ChatView {
     private readonly requests = element('div', 'llm-chat__interactions');
     private scroll!: ScrollController;
     private readonly navigation: PromptNavigator;
+    private composerHistory?: ComposerHistory;
+    private savedPrompts?: SavedPrompts;
     private readonly promptsButton: HTMLButtonElement;
     private readonly operationStatus = element('div', 'llm-chat__operations');
     private readonly earlier: HTMLButtonElement;
@@ -111,8 +115,19 @@ export class ChatController implements ChatView {
         this.layout();
         this.navigation = this.mountNavigation();
         this.disposers.push(() => this.navigation.destroy());
+        this.disposers.push(() => this.composerHistory?.destroy(), () => this.savedPrompts?.destroy());
         presentButton(this.cancel, 'cancel', options.presentButton);
         presentButton(this.search.button, 'search', options.presentButton);
+    }
+    private historyPanel(): ComposerHistory {
+        return this.composerHistory ??= new ComposerHistory(this.root, this.options.locale ?? 'en', () => this.snapshot.messages,
+            text => {this.composer.setText(text); this.composer.inputContext().focus();}, id => {
+                this.scroll.pauseAutoScroll(); const row = this.rows.get(id)?.view; row?.reveal(); row?.element.scrollIntoView({block: 'center'});
+            }, () => this.loadEarlier(), () => this.snapshot.hasEarlier && !!this.options.actions.loadEarlier, () => this.earlierError);
+    }
+    private savedPanel(): SavedPrompts {
+        return this.savedPrompts ??= new SavedPrompts(this.root, this.options.locale ?? 'en', () => this.options.savedPrompts,
+            text => {this.composer.setText(text); this.composer.inputContext().focus();});
     }
     private composerOptions(options: ChatOptions): ChatOptions {
         return {...options, attachmentActions: item => [...(this.ocr?.actions(item) ?? []), ...(options.attachmentActions?.(item) ?? [])]};
@@ -205,7 +220,7 @@ export class ChatController implements ChatView {
         this.confirming = new Set(); this.inFlight.clear(); this.registering = undefined;
         for (const abort of this.reads) abort.abort(); this.reads.clear(); this.reading = false; this.earlierError = '';
         this.contentList.configureSelection(); this.contentList.sync([]);
-        this.navigation.close(false); this.search.setActive(false);
+        this.navigation.close(false); this.composerHistory?.close(); this.savedPrompts?.close(); this.search.setActive(false);
         const rows = [...this.rows.values()]; for (const row of rows) row.view.element.remove(); this.rows.clear();
         for (const card of this.cards.values()) card.destroy(); this.cards.clear();
         this.retireBinding([() => old?.destroy(), () => header?.destroy(), () => toolbar?.destroy(), () => composer?.destroy(), () => startSlot?.destroy(),
@@ -341,8 +356,8 @@ export class ChatController implements ChatView {
         try { this.startSlot?.update?.({snapshot: this.snapshot, view: this}); this.composerSlot?.update?.({snapshot: this.snapshot, view: this}); this.headerSlot?.update?.(this.headerContext()); this.slot?.update?.({ snapshot: this.snapshot, view: this }); } catch (error) { this.options.onError?.(error); }
     }
     private updateAvailability(): void {
-        this.composer.update(this.snapshot, !this.replacing && !this.preparing && !this.registering && (this.snapshot.commands !== undefined && isCommandInput(this.composer.getDraft().text) ? this.can('command')
-            : this.can('send') && !this.records().some(record => submissionRecord(record) && unresolved(record))));
+        this.composer.update(this.snapshot, !this.replacing && !this.preparing && !this.registering && (this.isLocalCommand() || (this.snapshot.commands !== undefined && isCommandInput(this.composer.getDraft().text) ? this.can('command')
+            : this.can('send') && !this.records().some(record => submissionRecord(record) && unresolved(record)))), this.isLocalCommand());
         this.cancel.hidden = !this.can('cancel') || !this.snapshot.executionRef;
         this.cancel.disabled = this.records().some(record => record.kind === 'cancel'
             && record.input === this.snapshot.executionRef && unresolved(record));
@@ -365,6 +380,7 @@ export class ChatController implements ChatView {
         this.navigation.update(this.contentList.getOutline().map(item => ({id: item.id, name: item.label,
             text: this.rows.get(item.id)!.message.parts.flatMap(part => part.kind === 'markdown' ? [part.text] : []).join(' ')})));
         this.updateEarlierNavigation();
+        this.composerHistory?.update();
     }
     private syncMessages(messages: readonly ChatMessage[]): void {
         const ids = new Set(messages.map(message => message.id));
@@ -448,6 +464,7 @@ export class ChatController implements ChatView {
     }
     async submit(options?: {asMessage?: boolean}): Promise<void> {
         if (this.closed || !this.active || this.replacing || this.preparing || this.registering || this.composer.uploading) return;
+        if (!options?.asMessage && this.isLocalCommand()) {await this.localCommand(); return;}
         if (this.composer.commandDraft && !options?.asMessage && this.composer.getCommand()?.command.dispatch !== 'send') {if (this.can('command') && this.composer.beforeSend()) await this.submitCommand(); return;}
         if (!this.can('send')) return;
         if (this.records().some(record => submissionRecord(record) && unresolved(record))) return;
@@ -457,6 +474,16 @@ export class ChatController implements ChatView {
         if (this.options.actions.prepareSend) {await this.prepareAndSend(input, draft, options?.asMessage); return;}
         const actions = this.options.actions;
         await this.perform('send', input as unknown as JsonValue, context => actions.send!(input, context), draft);
+    }
+    private isLocalCommand(): boolean {return /^\/(?:history\s*|prompt(?:\s+[\s\S]*)?)$/.test(this.composer.getDraft().text.trim());}
+    private async localCommand(): Promise<void> {
+        const text = this.composer.getDraft().text.trim();
+        if (text === '/history') {this.savedPrompts?.close(); this.historyPanel().show(); return;}
+        this.composerHistory?.close();
+        if (text === '/prompt') {await this.savedPanel().open(); return;}
+        const original = this.composer.getDraft(), saved = await this.savedPanel().save(text.slice(8));
+        const current = this.composer.getDraft();
+        if (saved && current.scopeId === original.scopeId && current.textRevision === original.textRevision && current.text === original.text) this.composer.setText('');
     }
     private async prepareAndSend(input: ChatSubmission, draft: ComposerDraft, asMessage = false): Promise<void> {
         const token = Symbol('send preparation'); this.preparing = token; this.updateAvailability();
@@ -634,7 +661,7 @@ export class ChatController implements ChatView {
         if (this.snapshot) this.executionStatus.update(this.snapshot, active);
         this.ocr.setActive(active); this.active = active; if (!active) {for (const read of this.reads) read.abort(); this.reads.clear(); this.reading = false;} this.composer.setActive(active); this.flow.setActive(active); this.search.setActive(active); if (active) this.changed();
         this.contentList.setActive(active); for (const row of this.rows.values()) row.view.setActive(active);
-        this.scroll.setActive(active); if (!active) this.navigation.close(false);
+        this.scroll.setActive(active); if (!active) {this.navigation.close(false); this.composerHistory?.close(); this.savedPrompts?.close();}
         this.activateBinding(this.lifetime, active);
     }
     setFlowEnabled(enabled: boolean): Promise<void> { return this.flow.setEnabled(enabled); }
