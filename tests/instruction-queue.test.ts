@@ -57,6 +57,19 @@ it('keeps failed status visible in the compact entry and allows read-only users 
     expect(f.edit).not.toHaveBeenCalled();
 });
 
+it('offers removal instead of retry for an instruction requiring replacement', () => {
+    const f = setup({replaceErrors: ['DEFINITION_CHANGED']});
+    const failed = {...f.queue.items[0], state: 'failed' as const, error: 'DEFINITION_CHANGED'};
+    f.view.update({...f.queue, revision: 8, paused: true, reason: 'rejected', items: [failed]});
+    expect(f.host.querySelector('.llm-instruction-queue__hint')).toBeNull();
+    expect(f.host.querySelector('.llm-instruction-queue__reason')).toBeNull();
+    expect(f.host.querySelector('[data-action="retry"]')).toBeNull();
+    expect(f.host.querySelector<HTMLButtonElement>('[data-action="resume"]')?.disabled).toBe(true);
+    expect(f.host.querySelector<HTMLButtonElement>('[data-action="remove"]')?.disabled).toBe(false);
+    f.view.update({...f.queue, revision: 9, paused: true});
+    expect(f.host.querySelector<HTMLButtonElement>('[data-action="resume"]')?.disabled).toBe(false);
+});
+
 it('updates a changed blocking reason at the same queue revision while retaining the edit CAS revision', async () => {
     const f = setup(); f.click('edit');
     f.view.update({...f.queue, reason: 'terminal-unconfirmed'});

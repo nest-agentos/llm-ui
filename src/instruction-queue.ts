@@ -23,6 +23,7 @@ export interface InstructionQueueViewOptions {
     executionControl?: boolean;
     sessionHref?: string;
     toggleIcon?: string;
+    replaceErrors?: readonly string[];
     labels: Record<'title' | 'resume' | 'pause' | 'merge' | 'paused' | 'hint' | 'attachments' | 'up' | 'down' | 'retry'
         | 'edit' | 'editFailed' | 'save' | 'cancel' | 'remove', string> & {states: Record<InstructionState, string>; reasons?: Record<string, string>; arguments?: string; invalidArguments?: string; createdAt?: string; dispatchedAt?: string; acceptedAt?: string; expand?: string; collapse?: string; recover?: string; confirmRecovery?: string; recovered?: string; recoveryRequired?: string; needsCheck?: string; stalled?: string; check?: string; stop?: string; confirmStop?: string; stopping?: string; lastProgress?: string; openSession?: string};
     removeIcon?: string;
@@ -136,11 +137,12 @@ export class InstructionQueueView {
         return !this.attention(queue) && !this.error && !queue.recovery && (!queue.items.length && !queue.recoveries?.length || queue.items.length === 1 && queue.items[0].state === 'dispatching' && !queue.paused);
     }
     private markup(queue: InstructionQueueSnapshot): string {
+        const replacementRequired = queue.items.some(item => this.needsReplacement(item));
         return `<header>
-            ${this.button(queue.paused ? 'resume' : 'pause', queue.paused ? this.options.labels.resume : this.options.labels.pause)}
+            ${this.button(queue.paused ? 'resume' : 'pause', queue.paused ? this.options.labels.resume : this.options.labels.pause, queue.paused && replacementRequired)}
             ${this.button('merge', this.options.labels.merge, this.selected.size < 2)}</header>
-            <p class="llm-instruction-queue__hint">${escapeHTML(queue.paused && queue.recoveries?.length && this.options.labels.recovered ? this.options.labels.recovered : queue.paused ? this.options.labels.paused : this.options.labels.hint)}</p>
-            ${queue.reason ? `<p class="llm-instruction-queue__reason">${escapeHTML(this.options.labels.reasons?.[queue.reason] ?? queue.reason)}</p>` : ''}
+            ${replacementRequired ? '' : `<p class="llm-instruction-queue__hint">${escapeHTML(queue.paused && queue.recoveries?.length && this.options.labels.recovered ? this.options.labels.recovered : queue.paused ? this.options.labels.paused : this.options.labels.hint)}</p>`}
+            ${queue.reason && !(replacementRequired && queue.reason === 'rejected') ? `<p class="llm-instruction-queue__reason">${escapeHTML(this.options.labels.reasons?.[queue.reason] ?? queue.reason)}</p>` : ''}
             ${this.attentionMarkup(queue)}
             <ol>${queue.items.map((item, index) => this.row(item, index)).join('')}</ol>
             <p class="llm-instruction-queue__error" role="alert">${escapeHTML(this.error)}</p>`;
@@ -175,8 +177,11 @@ export class InstructionQueueView {
             ${this.editing?.id === item.id ? this.button('save', this.options.labels.save) + this.button('cancel', this.options.labels.cancel) : this.button('edit', this.options.labels.edit, !pending)}
             ${this.button('down', this.options.labels.down, !pending || position === total - 1)}
             ${this.queue?.recovery?.id === item.id && this.options.labels.recover ? this.button('recover', this.recoveryConfirmation?.id === item.id ? this.options.labels.confirmRecovery ?? this.options.labels.recover : this.options.labels.recover) : ''}
-            ${item.state === 'failed' ? this.button('retry', this.options.labels.retry) : ''}
+            ${item.state === 'failed' && !this.needsReplacement(item) ? this.button('retry', this.options.labels.retry) : ''}
             ${this.button('remove', this.options.labels.remove, item.state === 'dispatching' || item.state === 'uncertain', this.options.removeIcon)}</div>`;
+    }
+    private needsReplacement(item: InstructionQueueSnapshot['items'][number]): boolean {
+        return item.state === 'failed' && !!item.error && this.options.replaceErrors?.includes(item.error) === true;
     }
     private button(action: string, label: string, disabled = false, icon?: string): string {
         return `<button type="button" data-action="${action}" title="${escapeHTML(label)}" aria-label="${escapeHTML(label)}" ${disabled || this.busy || this.readOnly ? 'disabled' : ''}>${icon ?? escapeHTML(label)}</button>`;
