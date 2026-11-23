@@ -94,7 +94,7 @@ export class ChatController implements ChatView {
         this.lifetime = new BindingLifetime(options);
         this.disclosure = new DisclosureController(this.history, options.disclosure);
         this.t = translator(options.locale, options.translate);
-        this.toolGroups = new ToolOutputGroups(this.history, this.t, this.disclosure);
+        this.toolGroups = new ToolOutputGroups(this.history, this.t, this.disclosure, this.options.locale);
         this.executionStatus = new ExecutionStatus(this.status, this.t);
         this.disposers.push(() => this.executionStatus.destroy());
         this.writer = new DraftWriter(options.saveDraft, error => this.report(error));
@@ -209,7 +209,7 @@ export class ChatController implements ChatView {
         const old = this.observation, header = this.headerSlot, toolbar = this.slot, composer = this.composerSlot, startSlot = this.startSlot, previousLifetime = this.lifetime, disclosure = this.disclosure;
         this.toolGroups.destroy();
         this.disclosure = new DisclosureController(this.history, options.disclosure ?? {initialStates: draft ? {} : disclosure.getStates()});
-        this.toolGroups = new ToolOutputGroups(this.history, this.t, this.disclosure);
+        this.toolGroups = new ToolOutputGroups(this.history, this.t, this.disclosure, this.options.locale);
         composer?.element.remove(); startSlot?.element.remove();
         this.headerSlot = undefined; this.slot = undefined; this.composerSlot = undefined; this.startSlot = undefined;
         this.writer.stop(); this.options = options; this.observation = observation; this.lifetime = lifetime;
@@ -390,7 +390,7 @@ export class ChatController implements ChatView {
         this.toolGroups.sync(messages.map(message => ({id: message.id, element: this.messageRow(message).view.element, groupId: message.toolGroupId, boundary: message.role === 'user',
             tools: message.role === 'tool' || message.parts.length > 0 && message.parts.every(part => part.kind === 'tool')
                 ? message.parts.filter((part): part is Extract<typeof part, {kind: 'tool'}> => part.kind === 'tool') : undefined,
-            continuation: message.role === 'assistant' && message.parts.length > 0 && message.parts.every(part => part.kind === 'reasoning')})), this.snapshot.conversationId);
+            reasoning: message.role === 'assistant' && message.parts.length > 0 && message.parts.every(part => part.kind === 'reasoning'), timestamp: message.timestamp})), this.snapshot.conversationId);
         this.contentList.sync(messages.map(message => ({id: message.id, view: this.rows.get(message.id)!.view.content, outlineName: this.windowName(message)})));
         this.follow();
         this.search.refresh();

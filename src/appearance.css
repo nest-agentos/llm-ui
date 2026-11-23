@@ -186,3 +186,6 @@
 
 .llm-chat .llm-chat__message > .mdx-content-view__header { align-self: stretch; width: 100%; box-sizing: border-box; }
 .llm-chat .llm-chat__message { --mdx-content-muted: var(--llm-text-secondary, #666); }
+
+.llm-tool-group--reasoning .llm-chat__part[data-kind="reasoning"] > details > summary { display: none; }
+.llm-tool-group--reasoning .llm-chat__part[data-kind="reasoning"] > details > div { display: block; }
