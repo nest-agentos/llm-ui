@@ -43,6 +43,15 @@ async function mount(options: ChatOptions) {
     const input = root.querySelector<HTMLTextAreaElement>('.llm-chat__input')!, history = root.querySelector('.llm-chat__history');
     return {root, view, input, history};
 }
+it('renders a restored assistant path as an actionable link', async () => {
+    const host = binding(), open = vi.fn().mockResolvedValue(undefined);
+    host.publish({messages: [{id: 'round-assistant', role: 'assistant', revision: 0, state: 'complete',
+        parts: [{id: 'body', kind: 'markdown', text: 'Command output: /work/tools/cells/src/http/agent_mcp.rs:26'}]}]});
+    const {root} = await mount({...host.options, onOpenSystemPath: open});
+    await vi.waitFor(() => expect(root.querySelector('a[data-system-path]')).not.toBeNull());
+    (root.querySelector('a[data-system-path]') as HTMLAnchorElement).click();
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith('/work/tools/cells/src/http/agent_mcp.rs:26'));
+});
 it('retains the input DOM, focus and selection while routing new operations to the new host', async () => {
     const receipt = deferred<OperationReceipt>(), old = binding('chat', 'old');
     old.options.actions.send = vi.fn((_input, context) => receipt.promise.then(() => ({status: 'accepted', operationId: context.operationId})));

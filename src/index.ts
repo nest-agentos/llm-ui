@@ -3,6 +3,8 @@ import type { ChatOptions, ChatView } from './contracts';
 import { ChatController } from './chat-view';
 
 export type * from './contracts';
+export {linkSystemPaths} from './system-paths';
+export type {OpenSystemPath} from './system-paths';
 export {composeCommandCatalogs, parseCommand, isCommandInput} from './commands';
 export { createOperationLedger, mergeOperationRecords } from './operations';
 export {getOperationCallInput} from './submission-input';
