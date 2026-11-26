@@ -53,6 +53,8 @@ OCR is an optional ChatOptions.ocr port. The library owns review, cancellation, 
 
 Consecutive tool messages and adjacent tool parts share ToolOutputGroups disclosures. Both historical and live projections use the same renderer; status updates and prepended pages must retain user expansion and DOM identity. User messages break groups. Without a host toolGroupId, prose breaks groups; with an explicit presentation scope, tools share one record across prose while prose remains visible. Intervening reasoning can remain inside the record. Do not fold or truncate execution facts in the transport to implement a UI preference.
 
+连续的纯思考消息默认只展示最后一条助手消息，较早记录共用一个可展开区域。正文、工具输出及失败状态保留各自展示，流式更新与向前分页复用已有消息节点和展开状态。
+
 ## Optional settings entry
 
 `@nestos/llm-ui/settings` owns configuration editors and forms. `createSettingsUI(host)` binds each instance to injected labels, icons, validation/codecs and navigation/resource capabilities. Settings must not import application packages, VFS, backend services or process-global configuration. NestOS integration belongs in `ui/llm-ui-adapter/src/settings/`. Shared lifecycle, autosave and recovery belong in ui-common. The main chat and Flow entries must not load settings or settings styles.

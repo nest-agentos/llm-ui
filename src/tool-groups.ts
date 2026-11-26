@@ -4,28 +4,38 @@ import type {Translate} from './i18n';
 import {element} from './dom';
 
 type Tool = Extract<MessagePart, {kind: 'tool'}>;
-export interface ToolGroupEntry {id: string; element: HTMLElement; tools?: readonly Tool[]; continuation?: boolean; groupId?: string; boundary?: boolean}
-interface Group {root: HTMLDetailsElement; summary: HTMLElement; body: HTMLElement; members: Set<string>; release(): void}
+export interface ToolGroupEntry {id: string; element: HTMLElement; tools?: readonly Tool[]; continuation?: boolean; foldReasoning?: boolean; groupId?: string; boundary?: boolean}
+type Run = ToolGroupEntry | ToolGroupEntry[];
+type GroupKind = 'tool' | 'reasoning';
+interface Group {kind: GroupKind; root: HTMLDetailsElement; summary: HTMLElement; body: HTMLElement; members: Set<string>; release(): void}
+interface Synchronization {used: Set<Group>; previous: Map<string, Group>; scope: string}
 
 /** Tool output shares a stable disclosure within adjacency or an explicit host presentation scope. */
 export class ToolOutputGroups {
     private groups = new Set<Group>();
     constructor(private readonly container: HTMLElement, private readonly t: Translate, private readonly disclosure: DisclosureController) {}
     sync(entries: readonly ToolGroupEntry[], scope: string): void {
-        const used = new Set<Group>(), order: HTMLElement[] = [], previous = new Map<string, Group>();
-        for (const group of this.groups) for (const id of group.members) previous.set(id, group);
-        for (const run of this.runs(entries)) {
-            if (!Array.isArray(run)) {order.push(run.element); continue;}
-            const group = run.map(row => previous.get(row.id)).find(group => group && !used.has(group)) ?? this.create(run, scope);
-            group.members = new Set(run.map(row => row.id)); used.add(group); order.push(group.root);
-            this.summary(group, run.flatMap(row => row.tools ?? [])); this.place(group.body, run.map(row => row.element));
-        }
-        this.place(this.container, order);
-        for (const group of this.groups) if (!used.has(group)) {group.release(); group.root.remove();}
-        this.groups = used;
+        const state: Synchronization = {used: new Set(), previous: new Map(), scope};
+        for (const group of this.groups) for (const id of group.members) state.previous.set(group.kind + ':' + id, group);
+        this.place(this.container, this.elements(this.runs(entries), state));
+        for (const group of this.groups) if (!state.used.has(group)) {group.release(); group.root.remove();}
+        this.groups = state.used;
     }
-    private runs(entries: readonly ToolGroupEntry[]): Array<ToolGroupEntry | ToolGroupEntry[]> {
-        const order: Array<ToolGroupEntry | ToolGroupEntry[]> = [], keyed = new Map<string, ToolGroupEntry[]>();
+    private elements(runs: readonly Run[], state: Synchronization): HTMLElement[] {
+        return withEarlierReasoning(runs).map(run => {
+            if (!Array.isArray(run)) return run.element;
+            const kind = run[0].tools?.length ? 'tool' : 'reasoning';
+            const group = run.map(row => state.previous.get(kind + ':' + row.id)).find(group => group && !state.used.has(group))
+                ?? this.create(run, state.scope, kind);
+            group.members = new Set(run.map(row => row.id)); state.used.add(group);
+            if (kind === 'tool') this.summary(group, run.flatMap(row => row.tools ?? []));
+            const children = kind === 'tool' ? this.elements(run, state) : run.map(row => row.element);
+            this.place(group.body, children);
+            return group.root;
+        });
+    }
+    private runs(entries: readonly ToolGroupEntry[]): Run[] {
+        const order: Run[] = [], keyed = new Map<string, ToolGroupEntry[]>();
         let active: ToolGroupEntry[] | undefined;
         for (const entry of entries) {
             if (entry.boundary) {keyed.clear(); active = undefined;}
@@ -43,13 +53,15 @@ export class ToolOutputGroups {
         if (entry.groupId) return keyed.get(entry.groupId);
         return active?.[0].groupId ? undefined : active;
     }
-    private create(run: readonly ToolGroupEntry[], scope: string): Group {
+    private create(run: readonly ToolGroupEntry[], scope: string, kind: GroupKind): Group {
         const root = element('details', 'llm-tool-group'), summary = element('summary', 'llm-tool-group__summary'), body = element('div', 'llm-tool-group__body');
+        root.dataset.groupKind = kind;
+        if (kind === 'reasoning') summary.textContent = this.t('earlierReasoning');
         summary.dataset.searchExclude = ''; root.append(summary, body);
-        const key = (id: string) => JSON.stringify([scope, id, 'tool-group']);
+        const key = (id: string) => JSON.stringify([scope, id, kind === 'tool' ? 'tool-group' : 'reasoning-group']);
         const anchor = run.find(row => this.disclosure.getState(key(row.id)) !== undefined) ?? run[0];
         const id = key(anchor.id); this.disclosure.initialState(id, true);
-        return {root, summary, body, members: new Set(), release: this.disclosure.register({id, element: root})};
+        return {kind, root, summary, body, members: new Set(), release: this.disclosure.register({id, element: root})};
     }
     private summary(group: Group, tools: readonly Tool[]): void {
         const busy = tools.filter(tool => tool.state === 'running' || tool.state === 'pending').length;
@@ -67,4 +79,23 @@ export class ToolOutputGroups {
         for (const group of this.groups) {group.release(); group.root.replaceWith(...group.body.children);}
         this.groups.clear();
     }
+}
+
+/** Keep the latest assistant row visible and retain the original earlier rows inside one disclosure. */
+function withEarlierReasoning(runs: readonly Run[]): Run[] {
+    const result: Run[] = [];
+    let reasoning: ToolGroupEntry[] = [];
+    const flush = () => {
+        const last = reasoning.pop();
+        if (reasoning.length) result.push(reasoning);
+        if (last) result.push(last);
+        reasoning = [];
+    };
+    for (const run of runs) {
+        if (Array.isArray(run) || !run.foldReasoning) {flush(); result.push(run); continue;}
+        if (reasoning.length && reasoning[0].groupId !== run.groupId) flush();
+        reasoning.push(run);
+    }
+    flush();
+    return result;
 }

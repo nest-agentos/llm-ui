@@ -1087,6 +1087,67 @@ it('groups consecutive historical and live tool messages without hiding assistan
     view.setAllCollapsed(true); expect(group.open).toBe(false);
     expect(view.revealMessage('two')).toBe(true); expect(group.open).toBe(true);
 });
+it('folds earlier consecutive reasoning while keeping the latest row and its timing visible', async () => {
+    const host = fixture(), reasoning = (id: string, state: 'complete' | 'streaming' = 'complete') => ({
+        id, revision: 0, role: 'assistant' as const, state, parts: [{id, kind: 'reasoning' as const, text: id}],
+    });
+    const latest = {...reasoning('latest', 'streaming'), timestamp: 1700000000000};
+    host.publish({messages: [reasoning('first'), reasoning('second'), latest]});
+    const view = await host.open();
+    const history = host.host.querySelector('.llm-chat__history')!;
+    const group = history.querySelector<HTMLDetailsElement>('details[data-group-kind=reasoning]')!;
+    const visible = history.querySelector(':scope > [data-message-id=latest]');
+    const second = group.querySelector('[data-message-id=second]');
+    expect(group.open).toBe(false);
+    expect(group.querySelectorAll('[data-message-id]')).toHaveLength(2);
+    expect(visible?.querySelector('time')?.dateTime).toBe(new Date(latest.timestamp).toISOString());
+    expect(view.revealMessage('second')).toBe(true);
+    expect(group.open).toBe(true);
+    host.publish({messages: [reasoning('older'), reasoning('first'), reasoning('second'), latest, reasoning('next', 'streaming')]});
+    await vi.waitFor(() => expect(history.querySelector(':scope > [data-message-id=next]')).not.toBeNull());
+    expect(history.querySelector('[data-group-kind=reasoning]')).toBe(group);
+    expect(group.open).toBe(true);
+    expect(group.querySelector('[data-message-id=second]')).toBe(second);
+    expect(group.querySelector('[data-message-id=latest]')).toBe(visible);
+    view.setAllCollapsed(true);
+    expect(group.open).toBe(false);
+});
+
+it('folds reasoning inside a tool group without moving the tools into the reasoning disclosure', async () => {
+    const host = fixture();
+    const tool = {id: 'tool', revision: 0, role: 'tool' as const, state: 'complete' as const,
+        parts: [{id: 'tool', kind: 'tool' as const, name: 'read', state: 'succeeded' as const}]};
+    const reasoning = (id: string) => ({id, revision: 0, role: 'assistant' as const, state: 'complete' as const,
+        parts: [{id, kind: 'reasoning' as const, text: id}]});
+    host.publish({messages: [tool, reasoning('earlier'), reasoning('latest')]});
+    const view = await host.open();
+    const output = host.host.querySelector<HTMLDetailsElement>('[data-group-kind=tool]')!;
+    const details = output.querySelector<HTMLDetailsElement>('[data-group-kind=reasoning]')!;
+    expect(details.querySelector('[data-message-id=earlier]')).not.toBeNull();
+    expect(details.querySelector('[data-message-id=tool]')).toBeNull();
+    expect(details.nextElementSibling?.getAttribute('data-message-id')).toBe('latest');
+    expect(details.open).toBe(false);
+    expect(view.revealMessage('earlier')).toBe(true);
+    expect(details.open).toBe(true);
+    expect(output.open).toBe(true);
+});
+
+it('keeps replies, tools, and failed assistant rows out of the earlier reasoning disclosure', async () => {
+    const host = fixture();
+    const row = (id: string, state: 'complete' | 'failed' = 'complete') => ({
+        id, revision: 0, role: 'assistant' as const, state, parts: [{id, kind: 'reasoning' as const, text: id}],
+    });
+    const reply = {...row('reply'), parts: [{id: 'reply', kind: 'markdown' as const, text: 'Visible reply'}]};
+    const tool = {...row('tool'), role: 'tool' as const, parts: [{id: 'tool', kind: 'tool' as const, name: 'read', state: 'succeeded' as const}]};
+    host.publish({messages: [row('earlier'), row('latest'), reply, row('failed', 'failed'), row('separate'), tool]});
+    await host.open();
+    const group = host.host.querySelector('[data-group-kind=reasoning]')!;
+    expect([...group.querySelectorAll<HTMLElement>('[data-message-id]')].map(node => node.dataset.messageId)).toEqual(['earlier']);
+    for (const id of ['latest', 'reply', 'failed', 'separate'])
+        expect(host.host.querySelector(`.llm-chat__history > [data-message-id="${id}"]`)).not.toBeNull();
+    expect(host.host.querySelector('[data-group-kind=tool] [data-message-id=tool]')).not.toBeNull();
+});
+
 it('groups adjacent tool parts inside a mixed assistant message and preserves live group identity', async () => {
     const host = fixture(), tool = (id: string, state: 'running' | 'succeeded' | 'failed' = 'running') => ({id, kind: 'tool' as const, name: id, summary: id, detail: 'body', state});
     const message = {id: 'mixed', revision: 0, role: 'assistant' as const, state: 'streaming' as const, parts: [

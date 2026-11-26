@@ -388,10 +388,13 @@ export class ChatController implements ChatView {
         for (const [id, row] of this.rows) if (!ids.has(id)) {
             row.view.element.remove(); this.retire(row.view.destroy()); this.rows.delete(id);
         }
-        this.toolGroups.sync(messages.map(message => ({id: message.id, element: this.messageRow(message).view.element, groupId: message.toolGroupId, boundary: message.role === 'user',
-            tools: message.role === 'tool' || message.parts.length > 0 && message.parts.every(part => part.kind === 'tool')
-                ? message.parts.filter((part): part is Extract<typeof part, {kind: 'tool'}> => part.kind === 'tool') : undefined,
-            continuation: message.role === 'assistant' && message.parts.length > 0 && message.parts.every(part => part.kind === 'reasoning')})), this.snapshot.conversationId);
+        this.toolGroups.sync(messages.map(message => {
+            const reasoning = message.role === 'assistant' && message.parts.length > 0 && message.parts.every(part => part.kind === 'reasoning');
+            return {id: message.id, element: this.messageRow(message).view.element, groupId: message.toolGroupId, boundary: message.role === 'user',
+                tools: message.role === 'tool' || message.parts.length > 0 && message.parts.every(part => part.kind === 'tool')
+                    ? message.parts.filter((part): part is Extract<typeof part, {kind: 'tool'}> => part.kind === 'tool') : undefined,
+                continuation: reasoning, foldReasoning: reasoning && (message.state === 'complete' || message.state === 'streaming')};
+        }), this.snapshot.conversationId);
         this.contentList.sync(messages.map(message => ({id: message.id, view: this.rows.get(message.id)!.view.content, outlineName: this.windowName(message)})));
         this.follow();
         this.search.refresh();
