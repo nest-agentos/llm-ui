@@ -24,3 +24,19 @@ it('does not retain prior messages after the binding changes', () => {
     view.show(); view.close(); messages = []; view.show();
     expect(root.textContent).not.toContain('old'); expect(root.textContent).toContain('No user input yet'); view.destroy();
 });
+
+it('omits context-only rows and preserves directly authored text even if it has a disclosure label', () => {
+    const context = {id: 'context', kind: 'markdown', source: 'context', text: 'Project instructions'} as const;
+    const user = {id: 'user', role: 'user', revision: 0, state: 'complete', parts: [context]} as const;
+    let messages: readonly ChatMessage[] = [user];
+    const root = document.createElement('div'), select = vi.fn();
+    const view = new ComposerHistory(root, 'en', () => messages, select, vi.fn(), async () => {}, () => false);
+    view.show();
+    expect(root.textContent).toContain('No user input yet');
+    messages = [{...user, parts: [context, {id: 'authored', kind: 'markdown', text: '  # AGENTS.md\nShow this', disclosureLabel: 'Reference'}]}];
+    view.update();
+    expect(root.textContent).not.toContain(context.text);
+    root.querySelector<HTMLButtonElement>('.llm-composer-history > div button')!.click();
+    expect(select).toHaveBeenCalledWith('  # AGENTS.md\nShow this');
+    view.destroy();
+});

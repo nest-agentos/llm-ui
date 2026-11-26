@@ -23,15 +23,17 @@ export class ComposerHistory {
         const heading = document.createElement('strong'); heading.textContent = zh ? '当前会话历史' : 'Current conversation history';
         const close = document.createElement('button'); close.type = 'button'; close.textContent = zh ? '关闭' : 'Close';
         close.onclick = () => this.close(); this.panel.append(heading, close);
-        const messages = this.messages().filter(item => item.role === 'user' && item.acceptance !== 'optimistic');
-        if (!messages.length) {const empty = document.createElement('p'); empty.textContent = zh ? '暂无用户输入' : 'No user input yet'; this.panel.append(empty);}
-        for (const message of [...messages].reverse()) this.addMessage(message);
+        const prompts = this.messages().flatMap(message => {
+            if (message.role !== 'user' || message.acceptance === 'optimistic') return [];
+            const text = message.parts.flatMap(part => part.kind === 'markdown' && part.source !== 'context' ? [part.text] : []).join('\n');
+            return text.trim() ? [{message, text}] : [];
+        });
+        if (!prompts.length) {const empty = document.createElement('p'); empty.textContent = zh ? '暂无用户输入' : 'No user input yet'; this.panel.append(empty);}
+        for (const {message, text} of prompts.reverse()) this.addMessage(message, text);
         if (this.error()) {const error = document.createElement('p'); error.setAttribute('role', 'alert'); error.textContent = this.error(); this.panel.append(error);}
         if (this.hasEarlier()) this.addEarlier(zh);
     }
-    private addMessage(message: ChatMessage): void {
-        const text = message.parts.flatMap(part => part.kind === 'markdown' ? [part.text] : []).join('\n');
-        if (!text) return;
+    private addMessage(message: ChatMessage, text: string): void {
         const row = document.createElement('div'), use = document.createElement('button'), jump = document.createElement('button');
         use.type = jump.type = 'button'; use.textContent = text; use.style.whiteSpace = 'pre-wrap';
         const time = document.createElement('time');
