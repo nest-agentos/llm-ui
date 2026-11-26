@@ -81,10 +81,10 @@ export class PopupPanel {
             this.events.add(window.visualViewport, 'scroll', reposition);
         }
     }
-    show(items: PopupItem[], callbacks: Callbacks): void {
+    show(items: PopupItem[], callbacks: Callbacks, query = ''): void {
         if (this.closed) return;
         this.items = [...items]; this.callbacks = callbacks; this.group = undefined; this.query = ''; this.search.value = '';
-        this.renderFilters(); this.filter(''); this.visible = true; this.panel.classList.add('llm-popup--visible'); this.positionPanel();
+        this.renderFilters(); this.filter(query); this.visible = true; this.panel.classList.add('llm-popup--visible'); this.positionPanel();
         this.anchor.setAttribute('aria-controls', this.list.id); this.anchor.setAttribute('aria-expanded', 'true');
         const style = getComputedStyle(this.anchor);
         for (const name of Array.from(style)) if (name.startsWith('--llm-')) this.panel.style.setProperty(name, style.getPropertyValue(name));
@@ -97,16 +97,18 @@ export class PopupPanel {
         if (this.anchor.getAttribute('aria-controls') === this.list.id) {this.anchor.removeAttribute('aria-controls'); this.anchor.setAttribute('aria-expanded', 'false');}
         this.stopOutside?.(); this.stopOutside = undefined; this.callbacks?.onClose?.();
     }
-    updateItems(items: PopupItem[]): void {
+    updateItems(items: PopupItem[], query = this.query): void {
         if (this.closed) return; this.items = [...items];
         if (!items.some(item => item.group === this.group)) this.group = undefined;
-        this.renderFilters(); this.filter(this.query);
+        this.renderFilters(); this.filter(query);
     }
     filter(query: string): void {
         if (this.closed) return; this.query = query;
         const terms = query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
         this.rows = this.items.filter(item => (!this.group || item.group === this.group) && terms.every(term =>
             [item.label, item.description, item.group, item.searchText].some(field => field?.toLocaleLowerCase().includes(term))));
+        if (terms.length === 1 && this.options.variant === 'slash')
+            this.rows.sort((a, b) => slashMatchRank(a, terms[0]) - slashMatchRank(b, terms[0]));
         this.selected = this.shown().findIndex(item => !item.disabled); this.renderItems(); this.list.scrollTop = 0;
     }
     private shown(): PopupItem[] {return this.rows.slice(0, this.options.maxVisible ?? 10);}
@@ -178,6 +180,13 @@ export class PopupPanel {
         try {this.hide();} finally {this.events.cleanup(); this.panel.remove(); this.items = []; this.rows = []; this.callbacks = undefined;}
     }
 }
+function slashMatchRank(item: PopupItem, query: string): number {
+    const name = item.label.toLocaleLowerCase().split(/\s/u, 1)[0].replace(/^\//, '');
+    if (name === query) return 0;
+    if (name.startsWith(query)) return 1;
+    return name.includes(query) ? 2 : 3;
+}
+
 function renderItem(item: PopupItem, index: number, selected: boolean, removable: boolean, removeLabel: string): string {
     const classes = ['llm-popup__item', ...(selected ? ['llm-popup__item--selected'] : []), ...(item.hasArgs ? ['llm-popup__item--has-args'] : []), ...(item.group ? ['llm-popup__item--dimmed'] : [])].join(' ');
     const icon = item.icon ? `<span class="llm-popup__item-icon">${item.icon}</span>` : '';

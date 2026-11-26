@@ -20,12 +20,54 @@ it('opens current message history without dispatching and fills the input on sel
     const send = vi.fn(), command = vi.fn(), host = fixture({actions: {send, command, reconcile: vi.fn()}});
     host.publish({allowed: ['send', 'command'], commands: [], messages: [{id: 'actual', revision: 0, role: 'user', state: 'complete', timestamp: 1000,
         parts: [{id: 'text', kind: 'markdown', text: 'previous input'}]}]});
-    const view = await host.open(); view.setText('/history');
-    host.host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    const view = await host.open(); view.setText('/his');
+    const enter = () => host.host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    enter();
+    expect(view.getDraft().text).toBe('/history ');
+    expect(host.host.querySelector('.llm-composer-history')).toBeNull();
+    enter();
     await vi.waitFor(() => expect(host.host.querySelector('.llm-composer-history > div')).not.toBeNull());
     expect(send).not.toHaveBeenCalled(); expect(command).not.toHaveBeenCalled();
     host.host.querySelector<HTMLButtonElement>('.llm-composer-history > div button')!.click();
     expect(view.getDraft().text).toBe('previous input'); expect(send).not.toHaveBeenCalled();
+});
+it('filters slash suggestions as the user types and preselects the best name match', async () => {
+    const host = fixture();
+    host.publish({commands: composeCommandCatalogs([{source: {id: 'host', label: 'Host'}, commands: [
+        {id: 'status', name: 'status', description: 'Shows prompt and history status'},
+        {id: 'prehistory', name: 'prehistory', description: ''},
+        {id: 'history-more', name: 'history-more', description: ''},
+        {id: 'history', name: 'history', description: ''},
+    ].map(command => ({...command, revision: 1, kind: 'action' as const}))}])});
+    const view = await host.open(), input = host.host.querySelector('textarea')!;
+    const type = (text: string) => {input.value = text; input.dispatchEvent(new Event('input', {bubbles: true}));};
+    const labels = () => Array.from(document.querySelectorAll('[data-chat-commands] .llm-popup__item-label'), row => row.textContent);
+    const selected = () => document.querySelector('[data-chat-commands] [aria-selected=true] .llm-popup__item-label')?.textContent;
+    type('/'); expect(labels().slice(0, 2)).toEqual(['/history · 聊天输入框', '/prompt']);
+    type('/his'); expect(labels()).toEqual(['/history · 聊天输入框', '/history-more · Host', '/history · Host', '/prehistory · Host', '/status · Host']);
+    type('/history'); expect(labels().slice(0, 3)).toEqual(['/history · 聊天输入框', '/history · Host', '/history-more · Host']);
+    type('/PRO'); expect(labels()).toEqual(['/prompt', '/status · Host']); expect(selected()).toBe('/prompt');
+    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true}));
+    expect(view.getDraft().text).toBe('/prompt ');
+    expect(document.querySelector('[data-chat-commands].llm-popup--visible')).toBeNull();
+});
+it('completes the built-in commands without a host command catalog', async () => {
+    const host = fixture(); const view = await host.open();
+    view.setText('/'); expect(document.querySelectorAll('[data-chat-commands] [role=option]')).toHaveLength(2);
+    view.setText('/missing'); expect(document.querySelector('[data-chat-commands] [aria-selected=true]')).toBeNull();
+});
+it('honors an explicit host selection when a local command has the same name', async () => {
+    const command = vi.fn(async (_input, context) => ({status: 'accepted' as const, operationId: context.operationId}));
+    const host = fixture({actions: {command, reconcile: vi.fn()}});
+    host.publish({allowed: ['command'], commands: composeCommandCatalogs([{source: {id: 'host', label: 'Host'}, commands: [
+        {id: 'history', name: 'history', description: '', revision: 1, kind: 'action'},
+    ]}])});
+    const view = await host.open(); view.setText('/history');
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-chat-commands] [role=option]'));
+    rows.find(row => row.textContent?.includes('Host'))!.click();
+    expect(command).not.toHaveBeenCalled(); await view.submit();
+    expect(command.mock.calls[0][0]).toMatchObject({target: {id: '["host","history"]', expectedRevision: 1}});
+    expect(host.host.querySelector('.llm-composer-history')).toBeNull();
 });
 it('saves and recalls prompts without dispatching them as messages', async () => {
     const send = vi.fn(), command = vi.fn(), port = {listSaved: vi.fn(async () => ['saved text']), savePrompt: vi.fn(async () => {})};

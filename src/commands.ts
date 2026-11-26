@@ -25,3 +25,8 @@ export function parseCommand(text: string): {name: string; arguments: string} | 
 export function isCommandInput(text: string): boolean {
     return /^\/[\p{L}\p{N}_:.-]*(?:\s|$)/u.test(text.trimStart());
 }
+
+export function commandCompletionQuery(text: string): string | undefined {
+    const input = text.trimStart();
+    if (!/\s/u.test(input)) return /^\/([\p{L}\p{N}_:.-]*)$/u.exec(input)?.[1];
+}

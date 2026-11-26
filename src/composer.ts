@@ -6,6 +6,7 @@ import {SelectPicker} from './select-picker';
 import {selectorControl} from './selector-control';
 import {isCommandInput} from './commands';
 import {CommandPicker} from './command-picker';
+import {localPromptCommandSuggestions, parseLocalPromptCommand} from './local-prompt-commands';
 import {InputPluginRegistry, type InputPluginContext} from './input-plugins';
 import {ComposerSelectors} from './selectors';
 import {ComposerArguments} from './composer-arguments';
@@ -66,7 +67,7 @@ export class Composer {
         this.selection = new ComposerSelectors(options.initialDraft?.selection);
         this.draft = options.initialDraft ?? { revision: 0, textRevision: 0, text: '', attachments: [] };
         this.textarea.rows = 1; this.textarea.value = this.draft.text; this.textarea.setAttribute('aria-label', t('input'));
-        this.commands = new CommandPicker(this.textarea, text => this.setText(text), t);
+        this.commands = new CommandPicker(this.textarea, text => this.setText(text), t, localPromptCommandSuggestions(options.locale, options.translate));
         this.arguments = new ComposerArguments(t, input => this.publish({...this.draft, input}));
         this.targets = new ComposerTargets(t, target => this.publish({...this.draft, target}), options);
         this.send = element('button', undefined, t('send')); this.send.type = 'submit';
@@ -103,7 +104,7 @@ export class Composer {
         this.element.addEventListener('submit', event => {if (event.target !== this.element) return; event.preventDefault(); this.submit(); });
         this.textarea.addEventListener('focus', () => {this.element.dataset.editorComposing = 'true'; this.plugins.focus();});
         this.textarea.addEventListener('blur', () => {delete this.element.dataset.editorComposing; this.plugins.blur();});
-        this.textarea.addEventListener('input', () => { this.setText(this.textarea.value); this.commands.refresh(); this.plugins.input(this.draft.text, this.textarea.selectionStart); void this.findResources(); });
+        this.textarea.addEventListener('input', () => { this.setText(this.textarea.value); this.plugins.input(this.draft.text, this.textarea.selectionStart); void this.findResources(); });
         this.textarea.addEventListener('keydown', event => {
             if (event.isComposing || event.keyCode === 229) return;
             if (this.plugins.key(event)) return;
@@ -189,6 +190,7 @@ export class Composer {
         } catch (error) {this.validation.textContent = errorText(error); return false;}
     }
     getCommand(text = this.draft.text) {return this.commands.resolve(text);}
+    getLocalPromptCommand() {return this.commands.hasChosen(this.draft.text) ? undefined : parseLocalPromptCommand(this.draft.text);}
     get commandDraft(): boolean {return this.snapshot?.commands !== undefined && isCommandInput(this.draft.text);}
     setActive(active: boolean): void {this.active = active; if (!active) {this.attachmentPopup?.hide(); this.more.open = false; this.targets.hide(); this.pickers.forEach(picker => picker.hide());} this.plugins.setActive(active); this.commands.setActive(active); if (!active) {
         this.search?.abort(); this.imageEdit?.abort(); this.imageRefresh?.abort(); this.imageSignature = undefined; this.candidates.replaceChildren();
@@ -339,7 +341,7 @@ export class Composer {
         }
         this.refreshImages();
         this.indicators.update(snapshot.composerIndicators);
-        this.snapshot = snapshot; this.commands.update(snapshot.commands ?? []);
+        this.snapshot = snapshot; this.commands.update(snapshot.commands);
         const action = this.options.resolveSubmissionMode?.(this.draft, snapshot) ?? snapshot.submissionMode ?? 'send';
         if (this.send.dataset.chatAction !== action) {
             this.send.textContent = this.t(action); presentButton(this.send, action, this.options.presentButton);

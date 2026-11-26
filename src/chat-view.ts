@@ -356,8 +356,9 @@ export class ChatController implements ChatView {
         try { this.startSlot?.update?.({snapshot: this.snapshot, view: this}); this.composerSlot?.update?.({snapshot: this.snapshot, view: this}); this.headerSlot?.update?.(this.headerContext()); this.slot?.update?.({ snapshot: this.snapshot, view: this }); } catch (error) { this.options.onError?.(error); }
     }
     private updateAvailability(): void {
-        this.composer.update(this.snapshot, !this.replacing && !this.preparing && !this.registering && (this.isLocalCommand() || (this.snapshot.commands !== undefined && isCommandInput(this.composer.getDraft().text) ? this.can('command')
-            : this.can('send') && !this.records().some(record => submissionRecord(record) && unresolved(record)))), this.isLocalCommand());
+        const localCommand = !!this.composer.getLocalPromptCommand();
+        this.composer.update(this.snapshot, !this.replacing && !this.preparing && !this.registering && (localCommand || (this.snapshot.commands !== undefined && isCommandInput(this.composer.getDraft().text) ? this.can('command')
+            : this.can('send') && !this.records().some(record => submissionRecord(record) && unresolved(record)))), localCommand);
         this.cancel.hidden = !this.can('cancel') || !this.snapshot.executionRef;
         this.cancel.disabled = this.records().some(record => record.kind === 'cancel'
             && record.input === this.snapshot.executionRef && unresolved(record));
@@ -464,7 +465,8 @@ export class ChatController implements ChatView {
     }
     async submit(options?: {asMessage?: boolean}): Promise<void> {
         if (this.closed || !this.active || this.replacing || this.preparing || this.registering || this.composer.uploading) return;
-        if (!options?.asMessage && this.isLocalCommand()) {await this.localCommand(); return;}
+        const localCommand = this.composer.getLocalPromptCommand();
+        if (!options?.asMessage && localCommand) {await this.localCommand(localCommand); return;}
         if (this.composer.commandDraft && !options?.asMessage && this.composer.getCommand()?.command.dispatch !== 'send') {if (this.can('command') && this.composer.beforeSend()) await this.submitCommand(); return;}
         if (!this.can('send')) return;
         if (this.records().some(record => submissionRecord(record) && unresolved(record))) return;
@@ -475,13 +477,11 @@ export class ChatController implements ChatView {
         const actions = this.options.actions;
         await this.perform('send', input as unknown as JsonValue, context => actions.send!(input, context), draft);
     }
-    private isLocalCommand(): boolean {return /^\/(?:history\s*|prompt(?:\s+[\s\S]*)?)$/.test(this.composer.getDraft().text.trim());}
-    private async localCommand(): Promise<void> {
-        const text = this.composer.getDraft().text.trim();
-        if (text === '/history') {this.savedPrompts?.close(); this.historyPanel().show(); return;}
+    private async localCommand(command: NonNullable<ReturnType<Composer['getLocalPromptCommand']>>): Promise<void> {
+        if (command.name === 'history') {this.savedPrompts?.close(); this.historyPanel().show(); return;}
         this.composerHistory?.close();
-        if (text === '/prompt') {await this.savedPanel().open(); return;}
-        const original = this.composer.getDraft(), saved = await this.savedPanel().save(text.slice(8));
+        if (!command.arguments) {await this.savedPanel().open(); return;}
+        const original = this.composer.getDraft(), saved = await this.savedPanel().save(command.arguments);
         const current = this.composer.getDraft();
         if (saved && current.scopeId === original.scopeId && current.textRevision === original.textRevision && current.text === original.text) this.composer.setText('');
     }

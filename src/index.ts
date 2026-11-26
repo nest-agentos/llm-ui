@@ -3,7 +3,8 @@ import type { ChatOptions, ChatView } from './contracts';
 import { ChatController } from './chat-view';
 
 export type * from './contracts';
-export {composeCommandCatalogs, parseCommand, isCommandInput} from './commands';
+export {composeCommandCatalogs, parseCommand, isCommandInput, commandCompletionQuery} from './commands';
+export {localPromptCommandSuggestions, parseLocalPromptCommand} from './local-prompt-commands';
 export { createOperationLedger, mergeOperationRecords } from './operations';
 export {getOperationCallInput} from './submission-input';
 export {createInteractionCard} from './interactions';
