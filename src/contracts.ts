@@ -281,6 +281,7 @@ export interface ChatOptions {
     };
     readonly assets?: AssetProvider;
     readonly onOpenResource?: (id: string) => Promise<void>;
+    readonly onOpenSystemPath?: import('./system-paths').OpenSystemPath;
     readonly upload?: (file: File, options: { signal: AbortSignal }) => Promise<AttachmentRef>;
     readonly imageEditing?: ImageEditingPort;
     readonly searchResources?: (query: string, options: { signal: AbortSignal }) => Promise<readonly ResourceCandidate[]>;
@@ -301,7 +302,7 @@ export interface ChatOptions {
 }
 /** Replace host capabilities without replacing the view's layout or input DOM. */
 export type ChatBinding = Pick<ChatOptions, 'source' | 'actions' | 'operations' | 'saveDraft' | 'onDraftChange'
-    | 'ocr' | 'markdown' | 'assets' | 'onOpenResource' | 'upload' | 'imageEditing' | 'searchResources' | 'renderers'
+    | 'ocr' | 'markdown' | 'assets' | 'onOpenResource' | 'onOpenSystemPath' | 'upload' | 'imageEditing' | 'searchResources' | 'renderers'
     | 'resolveSubmissionMode' | 'mountHeader' | 'mountToolbar' | 'mountComposerMenu' | 'mountComposerStart' | 'attachmentMenu' | 'inputPresentation' | 'validateInput' | 'setActive' | 'release' | 'plugins' | 'disclosure' | 'messageActions' | 'attachmentActions' | 'promptHistoryPages' | 'savedPrompts'>;
 export interface BindingDiagnostic {
     readonly operationId: string;

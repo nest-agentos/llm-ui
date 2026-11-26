@@ -1,3 +1,4 @@
+import {linkSystemPaths} from './system-paths';
 import type {DisclosureController} from './disclosure';
 import { AssetResolverPlugin, MDxRenderer } from '@nestos/mdxeditor';
 import type { ChatOptions, MessagePart, MountedRenderer, RenderContext } from './contracts';
@@ -55,6 +56,7 @@ export class PartView {
         this.tool.details.dataset.state = part.state;
         this.tool.label.textContent = `${part.name}: ${part.summary}`;
         this.tool.state.textContent = this.t(labels[part.state]); this.tool.content.textContent = part.detail ?? '';
+        linkSystemPaths(this.tool.content, this.options.onOpenSystemPath);
     }
     private renderJson(part: Extract<MessagePart, {kind: 'json'}>, context?: RenderContext): void {
         if (!this.json) {
@@ -87,6 +89,7 @@ export class PartView {
         }
         if (context.message.state === 'streaming') await this.markdown.renderStreaming(this.content!, part.text);
         else await this.markdown.render(this.content!, part.text, markdownOptions);
+        linkSystemPaths(this.content!, this.options.onOpenSystemPath);
     }
     private async renderExtension(part: Extract<MessagePart, { kind: 'extension' }>, context: RenderContext): Promise<void> {
         this.element.dataset.searchExclude = '';

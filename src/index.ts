@@ -5,6 +5,8 @@ import { ChatController } from './chat-view';
 export type * from './contracts';
 export {composeCommandCatalogs, parseCommand, isCommandInput, commandCompletionQuery} from './commands';
 export {localPromptCommandSuggestions, parseLocalPromptCommand} from './local-prompt-commands';
+export {linkSystemPaths} from './system-paths';
+export type {OpenSystemPath} from './system-paths';
 export { createOperationLedger, mergeOperationRecords } from './operations';
 export {getOperationCallInput} from './submission-input';
 export {createInteractionCard} from './interactions';
