@@ -1,3 +1,4 @@
+import {formatDateTime} from '@nestos/ui-common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createChatView, createOperationLedger, composeCommandCatalogs } from '../src';
 import type { ChatOptions, ChatView, ConversationSnapshot, OperationReceipt, OperationRecord } from '../src';
@@ -1127,8 +1128,9 @@ it('folds earlier consecutive reasoning while keeping the latest row and its tim
     const host = fixture(), reasoning = (id: string, state: 'complete' | 'streaming' = 'complete') => ({
         id, revision: 0, role: 'assistant' as const, state, parts: [{id, kind: 'reasoning' as const, text: id}],
     });
+    const earlier = {...reasoning('second'), timestamp: 1699999900000};
     const latest = {...reasoning('latest', 'streaming'), timestamp: 1700000000000};
-    host.publish({messages: [reasoning('first'), reasoning('second'), latest]});
+    host.publish({messages: [reasoning('first'), earlier, latest]});
     const view = await host.open();
     const history = host.host.querySelector('.llm-chat__history')!;
     const group = history.querySelector<HTMLDetailsElement>('details[data-group-kind=reasoning]')!;
@@ -1136,6 +1138,7 @@ it('folds earlier consecutive reasoning while keeping the latest row and its tim
     const second = group.querySelector('[data-message-id=second]');
     expect(group.open).toBe(false);
     expect(group.querySelectorAll('[data-message-id]')).toHaveLength(2);
+    expect(group.querySelector('summary')?.textContent).toContain(formatDateTime(new Date(earlier.timestamp)));
     expect(visible?.querySelector('time')?.dateTime).toBe(new Date(latest.timestamp).toISOString());
     expect(view.revealMessage('second')).toBe(true);
     expect(group.open).toBe(true);

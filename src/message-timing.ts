@@ -45,4 +45,4 @@ function messageStatus(message: ChatMessage, timing: Timing, t: Translate): stri
     const duration = t(message.timing?.scope === 'turn' ? 'turnDuration' : 'responseDuration', {seconds});
     return status ? `${status} · ${duration}` : duration;
 }
-function knownTime(value: number | undefined): value is number {return value !== undefined && Number.isFinite(value) && value > 0;}
+export function knownTime(value: number | undefined): value is number {return value !== undefined && Number.isFinite(value) && value > 0;}
