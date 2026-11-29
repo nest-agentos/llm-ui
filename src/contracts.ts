@@ -299,6 +299,7 @@ export interface ChatOptions {
     readonly locale?: 'zh-CN' | 'en';
     readonly onError?: (error: unknown) => void;
     readonly onDiagnostic?: (event: OperationDiagnostic) => void;
+    readonly onDictationDiagnostic?: (event: import('./dictation').DictationDiagnostic) => void;
     readonly onBindingDiagnostic?: (event: BindingDiagnostic) => void;
     /** Optional pure host validation; submission still requires authoritative host admission. */
     readonly validateInput?: (input: ChatSubmission) => readonly string[];

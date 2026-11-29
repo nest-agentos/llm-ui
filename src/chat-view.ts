@@ -149,7 +149,7 @@ export class ChatController implements ChatView {
         const change: BindingChange = {operationId: randomUUID(), started: Date.now(), stage: 'flush', committed: false};
         const lifetime = new BindingLifetime(binding);
         try {this.assertReplaceable(change);} catch (error) {await this.abandonBinding(lifetime, change); throw error;}
-        this.replacing = true; this.composer.send.disabled = true; this.cancel.disabled = true; this.earlier.disabled = true;
+        this.replacing = true; this.composer.setDictationAvailable(false); this.composer.send.disabled = true; this.cancel.disabled = true; this.earlier.disabled = true;
         try {
             const draft = replacement.draft && structuredClone(replacement.draft);
             const {options, snapshot, observation} = await this.prepareBinding(binding, draft, change);
@@ -164,6 +164,7 @@ export class ChatController implements ChatView {
         }
         finally {
             this.replacing = false;
+            if (!this.closed) this.composer.setDictationAvailable(true);
             if (!change.committed && !this.closed) {try {this.changed();} catch {this.composer.send.disabled = true;}}
         }
     }
@@ -715,7 +716,7 @@ export class ChatController implements ChatView {
     setActive(active: boolean): void {
         if (this.closed) return;
         if (this.snapshot) this.executionStatus.update(this.snapshot, active);
-        this.ocr.setActive(active); this.active = active; if (!active) {for (const read of this.reads) read.abort(); this.reads.clear(); this.reading = false;} this.composer.setActive(active); this.flow.setActive(active); this.search.setActive(active); if (active) this.changed();
+        this.ocr.setActive(active); this.active = active; if (!active) {for (const read of this.reads) read.abort(); this.reads.clear(); this.reading = false;} this.composer.setActive(active); if (this.replacing) this.composer.setDictationAvailable(false); this.flow.setActive(active); this.search.setActive(active); if (active) this.changed();
         this.contentList.setActive(active); for (const row of this.rows.values()) row.view.setActive(active);
         this.scroll.setActive(active); if (!active) {this.navigation.close(false); this.composerHistory?.close(); this.savedPrompts?.close();}
         this.activateBinding(this.lifetime, active);

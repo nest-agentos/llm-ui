@@ -1,5 +1,10 @@
 import type {Translation, TranslationParameters} from './contracts';
 const zh = {
+    dictationStart: '开始听写', dictationStop: '停止听写', dictationListening: '正在听写', dictationFinishing: '正在完成听写',
+    dictationUnsupported: '当前环境不支持语音听写', dictationPermission: '麦克风或语音识别权限被拒绝，请检查权限后重试',
+    dictationMicrophone: '无法使用麦克风，请检查设备后重试', dictationNetwork: '语音识别服务连接失败，请检查网络后重试',
+    dictationNoSpeech: '未检测到语音，请重试', dictationLanguage: '语音识别不支持当前语言', dictationFailed: '语音识别失败，请重试',
+    dictationStopTimeout: '结束语音识别超时，请重试',
     recordedAt: '记录于', sentAt: '发送于', startedAt: '开始于', completedAt: '完成于', failedAt: '失败于', stoppedAt: '停止于', generating: '正在生成',
     responseDuration: '响应耗时 {seconds} 秒', turnDuration: '本轮耗时 {seconds} 秒', timeDetails: '查看时间详情', selectionAI: 'AI 新会话',
     toolGroupCount: '{count} 个工具输出', toolGroupRunning: '{count} 个执行中', toolGroupFailed: '{count} 个失败',
@@ -35,6 +40,11 @@ const zh = {
     promptLoading: '正在加载更早历史', promptCount: '{count} / {total}',
 };
 const en: Record<keyof typeof zh, string> = {
+    dictationStart: 'Start dictation', dictationStop: 'Stop dictation', dictationListening: 'Listening', dictationFinishing: 'Finishing dictation',
+    dictationUnsupported: 'Dictation is unavailable in this environment', dictationPermission: 'Microphone or speech recognition permission denied. Check permissions and try again.',
+    dictationMicrophone: 'Microphone unavailable. Check the device and try again.', dictationNetwork: 'Could not connect to speech recognition. Check the network and try again.',
+    dictationNoSpeech: 'No speech detected. Try again.', dictationLanguage: 'The speech recognizer does not support this language', dictationFailed: 'Speech recognition failed. Try again.',
+    dictationStopTimeout: 'Speech recognition did not finish stopping. Try again.',
     recordedAt: 'Recorded', sentAt: 'Sent', startedAt: 'Started', completedAt: 'Completed', failedAt: 'Failed', stoppedAt: 'Stopped', generating: 'Generating',
     responseDuration: 'Response {seconds}s', turnDuration: 'Turn {seconds}s', timeDetails: 'View timing details', selectionAI: 'AI new conversation',
     toolGroupCount: '{count} tool outputs', toolGroupRunning: '{count} running', toolGroupFailed: '{count} failed',

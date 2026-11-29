@@ -1,3 +1,4 @@
+import {DictationControl} from './dictation';
 import {ComposerAttachments} from './composer-attachments';
 import {ComposerIndicators} from './composer-indicators';
 import {PopupPanel} from './popup-panel';
@@ -23,6 +24,7 @@ export class Composer {
     readonly element = element('form', 'llm-chat__composer');
     readonly textarea = element('textarea', 'llm-chat__input');
     readonly feedback = element('p', 'llm-chat__error');
+    private readonly dictation: DictationControl;
     readonly send: HTMLButtonElement;
     private attach!: HTMLButtonElement;
     private readonly filePicker = element('input');
@@ -62,6 +64,9 @@ export class Composer {
     private active = true;
     constructor(private options: ChatOptions, private readonly t: Translate,
         private readonly changed: (draft: ComposerDraft) => void, private readonly submit: () => void) {
+        this.dictation = new DictationControl({textarea: this.textarea, updateText: text => this.setText(text),
+            locale: options.locale, translate: options.translate, presentButton: options.presentButton,
+            onDiagnostic: event => this.options.onDictationDiagnostic?.(event)});
         this.indicators = new ComposerIndicators(t);
         this.attachmentList = new ComposerAttachments(this.attachments, t, options.presentButton);
         this.selection = new ComposerSelectors(options.initialDraft?.selection);
@@ -79,9 +84,9 @@ export class Composer {
         body.append(this.advanced, this.menu); this.more.append(summary, body);
         const choices = element('div', 'llm-chat__composer-choices');
         choices.append(this.start, this.selectors, this.targets.element, this.trailing, this.more);
-        this.actions.append(this.indicators.element, choices, this.send);
+        this.actions.append(this.indicators.element, choices, this.dictation.button, this.send);
         this.more.hidden = !options.mountComposerMenu; this.textarea.placeholder = t('inputPlaceholder');
-        this.element.append(this.attachmentList.element, this.textarea, this.arguments.element, this.candidates, this.actions, this.validation, this.feedback);
+        this.element.append(this.attachmentList.element, this.textarea, this.arguments.element, this.candidates, this.actions, this.validation, this.dictation.feedback, this.feedback);
         this.bind(); this.renderAttachments();
         this.stopMenuDismiss = observePopupDismiss([this.more], () => {this.more.open = false;});
         this.resizeInput();
@@ -149,6 +154,7 @@ export class Composer {
     getDraft(): ComposerDraft { return this.draft; }
     get pending(): boolean {return !!this.imageEdit || !!this.imageRefresh || this.uploads.size > 0;}
     replaceBinding(options: ChatOptions, draft?: ComposerDraft): void {
+        this.dictation.reset();
         this.indicators.reset();
         this.plugins.destroy(); this.attachmentPopup?.destroy(); this.attachmentPopup = undefined; this.pickerBinding = undefined;
         this.search?.abort(); this.candidates.replaceChildren(); this.commands.reset();
@@ -192,7 +198,11 @@ export class Composer {
     getCommand(text = this.draft.text) {return this.commands.resolve(text);}
     getLocalPromptCommand() {return this.commands.hasChosen(this.draft.text) ? undefined : parseLocalPromptCommand(this.draft.text);}
     get commandDraft(): boolean {return this.snapshot?.commands !== undefined && isCommandInput(this.draft.text);}
-    setActive(active: boolean): void {this.active = active; if (!active) {this.attachmentPopup?.hide(); this.more.open = false; this.targets.hide(); this.pickers.forEach(picker => picker.hide());} this.plugins.setActive(active); this.commands.setActive(active); if (!active) {
+    setDictationAvailable(available: boolean): void {
+        this.dictation.button.disabled = !available || !this.active;
+        if (this.dictation.button.disabled) this.dictation.reset();
+    }
+    setActive(active: boolean): void {this.active = active; this.setDictationAvailable(active); if (!active) {this.attachmentPopup?.hide(); this.more.open = false; this.targets.hide(); this.pickers.forEach(picker => picker.hide());} this.plugins.setActive(active); this.commands.setActive(active); if (!active) {
         this.search?.abort(); this.imageEdit?.abort(); this.imageRefresh?.abort(); this.imageSignature = undefined; this.candidates.replaceChildren();
     } else {this.resizeInput(); this.refreshImages();}}
     get uploading(): boolean { return !!this.imageEdit || !!this.imageRefresh || this.imageFailure || this.uploads.size > 0; }
@@ -391,6 +401,7 @@ export class Composer {
         } catch (error) { if (!search.signal.aborted) this.options.onError?.(error); }
     }
     destroy(): void {
+        this.dictation.destroy();
         this.attachmentList.destroy(); this.indicators.destroy(); this.stopMenuDismiss?.(); this.stopMenuDismiss = undefined;
         this.targets.destroy(); this.attachmentPopup?.destroy(); this.pickers.forEach(picker => picker.destroy()); this.pickers = [];
         globalThis.removeEventListener('resize', this.resizeInput); delete this.element.dataset.editorComposing;
