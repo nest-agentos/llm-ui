@@ -56,3 +56,5 @@ export type {OcrPort, OcrDiagnostic} from './ocr';
 export {OcrReviewPanel} from './ocr-panel';
 export type {OcrReviewCallbacks} from './ocr-panel';
 export {downscaleImageForOcr, type DownscaleOptions} from './image-downscale';
+
+export {DictationControl, type DictationDiagnostic} from './dictation';

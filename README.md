@@ -137,6 +137,8 @@ const flow = await createFlowView(container, {
 
 ## 草稿与扩展
 
+麦克风按钮在用户操作时检测浏览器或 WebView 的语音识别能力。最终文字追加到当前草稿末尾，仍可编辑和手动发送。再次操作会停止录音并等待本轮最终文字。隐藏、换绑和销毁会中止听写。识别由宿主运行环境提供，识别数据的处理方式取决于该环境。宿主可用 `presentButton` 为 `dictation` 操作提供图标，用 `onDictationDiagnostic` 收集操作身份、阶段、结果、耗时与分类码。诊断事件不含音频、草稿或转写正文。
+
 草稿包含独立 textRevision 与附件项 ID。附件资源 ID 可以复用，草稿项 ID 不复用。上传期间不能提交；移除或销毁后，迟到上传结果不能恢复附件。saveDraft 串行合并，flushDraft 包括调用前仍在防抖中的编辑，失败不会标记为已保存。
 
 宿主可投影 `snapshot.inputContract = {targetId, signature: {id, revision, digest}, label}` 开启参数 JSON 编辑器。`view.setArguments(json)` 与编辑器操作修改同一份 `draft.input` 原文和修订；无效 JSON 原文仍可保存，但禁止发送，不回退到旧有效值。参数根值限定为对象，可发送 `{}`、纯参数和全默认调用；无契约时普通聊天仍要求文字或附件。正文中的 JSON 保持普通文字。
