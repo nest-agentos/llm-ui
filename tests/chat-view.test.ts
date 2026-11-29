@@ -458,6 +458,42 @@ describe('conversation content search integration', () => {
 });
 
 describe('submission acceptance and recovery', () => {
+    it('shows recovered submissions as unknown and reconciles by their original identity', async () => {
+        const operations = createOperationLedger(), send = vi.fn();
+        const reconcile = vi.fn(async (operationId: string) => ({status: 'accepted' as const, operationId}));
+        const host = fixture({operations, actions: {send, reconcile}});
+        const snapshot = host.options.source.getSnapshot();
+        await operations.register({context: {operationId: 'original', viewId: snapshot.viewId},
+            conversationId: snapshot.conversationId, kind: 'send', input: 'input', status: 'submitting'});
+        const view = await host.open();
+        const status = () => host.host.querySelector('.llm-chat__operations')?.textContent;
+        expect(status()).toContain('结果待核对');
+        expect(status()).not.toContain('提交中');
+        await view.reconcile('original');
+        expect(reconcile).toHaveBeenCalledWith('original');
+        expect(status()).toBe('');
+        expect(send).not.toHaveBeenCalled();
+    });
+    it('unblocks the reconciliation button after a timeout without replaying the send', async () => {
+        const operations = createOperationLedger(), send = vi.fn();
+        const reply = deferred<OperationReceipt>(), reconcile = vi.fn(() => reply.promise);
+        const host = fixture({operations, actions: {send, reconcile}});
+        const snapshot = host.options.source.getSnapshot();
+        await operations.register({context: {operationId: 'original', viewId: snapshot.viewId},
+            conversationId: snapshot.conversationId, kind: 'send', input: 'input', status: 'submitting'});
+        const view = await host.open();
+        vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
+        try {
+            const button = () => host.host.querySelector<HTMLButtonElement>('.llm-chat__operations button')!;
+            const timedOut = expect(view.reconcile('original')).rejects.toMatchObject({code: 'OPERATION_TIMEOUT'});
+            expect(button().disabled).toBe(true);
+            await vi.advanceTimersByTimeAsync(40_000);
+            await timedOut;
+            expect(button().disabled).toBe(false);
+            expect(operations.getSnapshot()[0].context.operationId).toBe('original');
+            expect(send).not.toHaveBeenCalled();
+        } finally {vi.useRealTimers();}
+    });
     it('shows submission progress before a slow registration finishes without dispatching unsaved input', async () => {
         const saved = deferred<void>(), diagnostic = vi.fn();
         const operations = createOperationLedger({save: vi.fn().mockImplementationOnce(() => saved.promise)});

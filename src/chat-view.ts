@@ -71,6 +71,7 @@ export class ChatController implements ChatView {
     private readonly reads = new Set<AbortController>();
     private confirming = new Set<string>();
     private readonly inFlight = new Map<string, string>();
+    private readonly reconciling = new Set<string>();
     private readonly t;
     private readonly executionStatus: ExecutionStatus;
     private snapshot!: ConversationSnapshot;
@@ -328,8 +329,11 @@ export class ChatController implements ChatView {
     }
     private records(): readonly OperationRecord[] {
         const scopeId = this.composer.getDraft().scopeId;
+        const submitting = new Set(this.inFlight.values());
         return this.options.operations.getSnapshot().filter(record => record.conversationId === this.snapshot.conversationId
-            && (!this.draftViews || this.draftViews.has(record.context.viewId) || !!scopeId && record.draft?.scopeId === scopeId));
+            && (!this.draftViews || this.draftViews.has(record.context.viewId) || !!scopeId && record.draft?.scopeId === scopeId))
+            .map(record => record.status === 'submitting' && !submitting.has(record.context.operationId)
+                ? {...record, status: 'unknown'} : record);
     }
     private operationChanged(): void {
         if (this.closed || !this.snapshot) return;
@@ -460,9 +464,13 @@ export class ChatController implements ChatView {
             if (record.status === 'accepted') continue;
             const row = element('p', undefined, `${this.t(record.status === 'submitting' ? 'pending' : record.status)} ${record.message ?? ''}`);
             row.dataset.operationId = record.context.operationId;
-            if (unresolved(record) && this.options.actions.reconcile) row.append(button(this.t('reconcile'), () => {
-                void this.reconcile(record.context.operationId).catch(error => this.report(error));
-            }));
+            if (unresolved(record) && this.options.actions.reconcile) {
+                const reconcile = button(this.t('reconcile'), () => {
+                    void this.reconcile(record.context.operationId).catch(error => this.report(error));
+                });
+                reconcile.disabled = this.reconciling.has(record.context.operationId);
+                row.append(reconcile);
+            }
             this.operationStatus.append(row);
         }
     }
@@ -547,7 +555,13 @@ export class ChatController implements ChatView {
         const context = prepared ? {viewId: prepared.viewId, operationId: prepared.operationId} : {viewId: this.snapshot.viewId, operationId: randomUUID()};
         this.inFlight.set(key, context.operationId);
         try { await this.dispatch(context, kind, input, action, draft, prepared?.submittedAt); }
-        finally { if (this.inFlight.get(key) === context.operationId) this.inFlight.delete(key); }
+        finally {
+            if (this.inFlight.get(key) === context.operationId) {
+                this.inFlight.delete(key);
+                if (!this.closed && this.options.operations.getSnapshot().some(record =>
+                    record.context.operationId === context.operationId && record.status === 'submitting')) this.render();
+            }
+        }
     }
     private pendingTransport(key: string): boolean {
         const running = this.inFlight.get(key);
@@ -558,7 +572,17 @@ export class ChatController implements ChatView {
     private async register(record: OperationRecord, options: ChatOptions): Promise<boolean> {
         if (record.kind === 'send' || record.kind === 'command') this.registering = record.context.operationId;
         if (!this.closed) {this.renderOperations(); this.updateAvailability();}
-        try {return await registerOperation(options, {...record, submittedAt: record.submittedAt ?? Date.now()});}
+        const registration = registerOperation(options, {...record, submittedAt: record.submittedAt ?? Date.now()});
+        try {return await this.operationDeadline(registration, record, 'register');}
+        catch (error) {
+            if ((error as {code?: string})?.code === 'OPERATION_TIMEOUT') {
+                void registration.then(saved => {
+                    if (saved) return settleOperation(options, {status: 'rejected',
+                        operationId: record.context.operationId, code: 'REGISTRATION_TIMEOUT', message: this.t('registrationTimeout')}, record.kind);
+                }).catch(error => {if (options === this.options) this.report(error);});
+            }
+            throw error;
+        }
         finally {
             if (this.registering === record.context.operationId) this.registering = undefined;
             if (!this.closed) {this.renderOperations(); this.updateAvailability();}
@@ -574,12 +598,15 @@ export class ChatController implements ChatView {
         }
         const started = Date.now();
         let receipt: OperationReceipt, code: string | undefined;
-        try { receipt = await action(context); }
-        catch (error) { code = 'OPERATION_TRANSPORT_ERROR'; receipt = { status: 'unknown', operationId: context.operationId, message: errorText(error) }; }
+        try { receipt = await this.operationDeadline(action(context), {context, kind}, 'dispatch'); }
+        catch (error) {
+            code = (error as {code?: string})?.code === 'OPERATION_TIMEOUT' ? 'OPERATION_TIMEOUT' : 'OPERATION_TRANSPORT_ERROR';
+            receipt = { status: 'unknown', operationId: context.operationId, message: errorText(error) };
+        }
         if (receipt.operationId !== context.operationId) {
             code = 'RECEIPT_IDENTITY_MISMATCH'; receipt = { status: 'unknown', operationId: context.operationId, message: 'Mismatched receipt identity' };
         }
-        await settleOperation(options, receipt, kind);
+        await this.operationDeadline(settleOperation(options, receipt, kind), {context, kind}, 'receipt');
         diagnoseOperation(options.onDiagnostic, {operationId: context.operationId, kind, stage: 'dispatch', result: receipt.status}, started,
             receipt.status === 'rejected' ? receipt.code : code ?? (receipt.status === 'unknown' ? 'OUTCOME_UNCONFIRMED' : undefined));
         const settled = options.operations.getSnapshot().find(record => record.context.operationId === context.operationId)!;
@@ -588,13 +615,31 @@ export class ChatController implements ChatView {
     async reconcile(operationId: string): Promise<void> {
         const options = this.options;
         const record = this.records().find(item => item.context.operationId === operationId);
-        if (!record || !options.actions.reconcile || !unresolved(record)) return;
+        if (!record || !options.actions.reconcile || !unresolved(record) || this.reconciling.has(operationId)) return;
         const started = Date.now();
-        const receipt = await options.actions.reconcile!(operationId);
-        if (receipt.operationId !== operationId) throw new Error('Mismatched reconciliation identity');
-        await settleOperation(options, receipt, record.kind);
-        diagnoseOperation(options.onDiagnostic, {operationId, kind: record.kind, stage: 'reconcile', result: receipt.status}, started,
-            receipt.status === 'rejected' ? receipt.code : undefined);
+        this.reconciling.add(operationId); this.renderOperations();
+        try {
+            const receipt = await this.operationDeadline(options.actions.reconcile(operationId), record, 'reconcile');
+            if (receipt.operationId !== operationId) throw new Error('Mismatched reconciliation identity');
+            await this.operationDeadline(settleOperation(options, receipt, record.kind), record, 'receipt');
+            diagnoseOperation(options.onDiagnostic, {operationId, kind: record.kind, stage: 'reconcile', result: receipt.status}, started,
+                receipt.status === 'rejected' ? receipt.code : undefined);
+        } finally {
+            this.reconciling.delete(operationId);
+            if (!this.closed) this.renderOperations();
+        }
+    }
+    private operationDeadline<T>(work: Promise<T>, record: Pick<OperationRecord, 'context' | 'kind'>,
+        stage: import('./contracts').OperationDiagnostic['stage']): Promise<T> {
+        const started = Date.now(), report = this.options.onDiagnostic;
+        let timer: ReturnType<typeof setTimeout>;
+        const deadline = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+                diagnoseOperation(report, {operationId: record.context.operationId, kind: record.kind, stage, result: 'failed'}, started, 'OPERATION_TIMEOUT');
+                reject(Object.assign(new Error(this.t('operationTimeout')), {code: 'OPERATION_TIMEOUT'}));
+            }, 40_000);
+        });
+        return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
     }
     private async cancelExecution(): Promise<void> {
         const target = this.snapshot.executionRef;
