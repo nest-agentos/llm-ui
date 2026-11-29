@@ -340,7 +340,7 @@ export class Composer {
             globalThis.addEventListener('resize', this.resizeInput); this.observingResize = true; this.resizeInput();
         }
         this.refreshImages();
-        this.indicators.update(snapshot.composerIndicators);
+        this.indicators.update(snapshot.composerIndicators, snapshot.canRefreshComposerIndicators ? this.options.actions.refreshComposerIndicators : undefined);
         this.snapshot = snapshot; this.commands.update(snapshot.commands);
         const action = this.options.resolveSubmissionMode?.(this.draft, snapshot) ?? snapshot.submissionMode ?? 'send';
         if (this.send.dataset.chatAction !== action) {

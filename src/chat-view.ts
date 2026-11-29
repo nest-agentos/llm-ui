@@ -651,7 +651,15 @@ export class ChatController implements ChatView {
     }
     async print(): Promise<void> {
         const service = new DefaultPrintService();
-        try { await service.printFromHtml(this.history.innerHTML, { title: this.snapshot.title, locale: this.options.locale }); }
+        const binding = this.options;
+        try {
+            if (binding.actions.loadHistoryForPrint) {
+                binding.actions.loadHistoryForPrint();
+                await Promise.all([...this.rows.values()].map(row => row.view.whenRendered()));
+                if (this.closed || this.options !== binding || !this.active) return;
+            }
+            await service.printFromHtml(this.history.innerHTML, { title: this.snapshot.title, locale: this.options.locale });
+        }
         finally { service.destroy(); }
     }
     private configureSelection(): void {

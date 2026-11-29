@@ -121,6 +121,7 @@ export class MessageView {
             if (parent instanceof HTMLDetailsElement) parent.open = true;
         if (this.disclosureEntry) this.disclosure.toggle(this.disclosureEntry, false);
     }
+    whenRendered(): Promise<void[]> {return Promise.all([...this.parts.values()].map(part => part.whenRendered()));}
     destroy(): Promise<void> {
         this.closed = true; this.timing.destroy(); this.content.destroy(); this.toolGroups.destroy(); this.stopDisclosure?.();
         return disposeAll([...this.parts.values()].map(part => () => part.destroy()).concat(this.retired.map(task => () => task)));

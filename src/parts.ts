@@ -20,6 +20,7 @@ export class PartView {
     private stopDisclosure?: () => void;
     constructor(private readonly options: ChatOptions, private readonly t: Translate,
         private readonly rendered: () => void, private readonly disclosure: DisclosureController) {}
+    whenRendered(): Promise<void> {return this.tail;}
     update(part: MessagePart, context: RenderContext): void {
         this.tail = this.tail.catch(() => {}).then(async () => {
             if (this.abort.signal.aborted) return;

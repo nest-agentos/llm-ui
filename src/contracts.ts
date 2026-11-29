@@ -104,6 +104,7 @@ export interface ComposerIndicator {
 }
 export interface ConversationSnapshot {
     readonly composerIndicators?: readonly ComposerIndicator[];
+    readonly canRefreshComposerIndicators?: boolean;
     readonly callTargets?: CallTargetCatalog;
     /** Stable across observation bindings; it is not an authorization token. */
     readonly conversationId: string;
@@ -172,6 +173,7 @@ export interface ComposerArgumentDraft {
 }
 export interface SendPreparation {readonly submittedAt?: number; readonly operationId: string; readonly viewId: string}
 export interface ConversationActions {
+    refreshComposerIndicators?(): Promise<void>;
     /** Prepare a stable host identity and, when needed, install its retained binding before registration. */
     prepareSend?(input: ChatSubmission, draft: ComposerDraft): Promise<SendPreparation | null>;
     send?(input: ChatSubmission, context: OperationContext): Promise<OperationReceipt>;
@@ -184,6 +186,7 @@ export interface ConversationActions {
     respond?(request: { readonly id: string; readonly revision: number; readonly response: InteractionResponse },
         context: OperationContext): Promise<OperationReceipt>;
     loadEarlier?(options: { readonly signal: AbortSignal }): Promise<void>;
+    loadHistoryForPrint?(): void;
     /** Query by stable identity, even after the original viewId has expired. */
     reconcile?(operationId: string): Promise<OperationReceipt>;
 }
