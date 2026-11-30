@@ -11,7 +11,7 @@ import {InputPluginRegistry, type InputPluginContext} from './input-plugins';
 import {ComposerSelectors} from './selectors';
 import {ComposerArguments} from './composer-arguments';
 import {ComposerTargets} from './composer-targets';
-import {resizeMessageInput, shouldSubmitMessage} from './input-behavior';
+import {bindChatInput, ChatInputMentions, resizeMessageInput} from '@nestos/ui-common';
 import { randomUUID } from './random';
 import type { ChatOptions, JsonValue, ChatSubmission, ComposerDraft, ConversationSnapshot, DraftAttachment } from './contracts';
 import { button, presentButton, element, errorText } from './dom';
@@ -52,7 +52,9 @@ export class Composer {
     private snapshot?: ConversationSnapshot;
     private selectorSignature?: string;
     private draft: ComposerDraft;
-    private search?: AbortController;
+    private readonly mentionPicker = new ChatInputMentions(this.textarea, this.candidates,
+        (start, end, text) => this.inputContext().replaceRange(start, end, text));
+    private stopInput?: () => void;
     private imageEdit?: AbortController;
     private imageRefresh?: AbortController;
     private imageSignature?: string;
@@ -101,17 +103,15 @@ export class Composer {
     beforeSend(): boolean {return this.plugins.beforeSend(this.draft.text);}
     afterSend(draft: ComposerDraft): void {this.plugins.afterSend(draft.text, draft);}
     private bind(): void {
-        this.element.addEventListener('submit', event => {if (event.target !== this.element) return; event.preventDefault(); this.submit(); });
         this.textarea.addEventListener('focus', () => {this.element.dataset.editorComposing = 'true'; this.plugins.focus();});
         this.textarea.addEventListener('blur', () => {delete this.element.dataset.editorComposing; this.plugins.blur();});
-        this.textarea.addEventListener('input', () => { this.setText(this.textarea.value); this.plugins.input(this.draft.text, this.textarea.selectionStart); void this.findResources(); });
-        this.textarea.addEventListener('keydown', event => {
-            if (event.isComposing || event.keyCode === 229) return;
-            if (this.plugins.key(event)) return;
-            if (this.commands.key(event)) return;
-            if (!shouldSubmitMessage(event)) return;
-            event.preventDefault(); this.submit();
-        });
+        this.stopInput = bindChatInput({form: this.element, input: this.textarea, enter: 'chat', onSubmit: this.submit,
+            beforeKey: event => this.plugins.key(event) || this.commands.key(event),
+            onInput: () => {
+                this.setText(this.textarea.value);
+                this.plugins.input(this.draft.text, this.textarea.selectionStart);
+                if (this.options.searchResources) void this.mentionPicker.find(this.options.searchResources, this.options.onError);
+            }});
         this.bindAttachments();
     }
     private bindAttachments(): void {
@@ -151,7 +151,7 @@ export class Composer {
     replaceBinding(options: ChatOptions, draft?: ComposerDraft): void {
         this.indicators.reset();
         this.plugins.destroy(); this.attachmentPopup?.destroy(); this.attachmentPopup = undefined; this.pickerBinding = undefined;
-        this.search?.abort(); this.candidates.replaceChildren(); this.commands.reset();
+        this.mentionPicker.clear(); this.commands.reset();
         this.imageEdit?.abort(); this.imageRefresh?.abort(); this.releaseImages?.();
         this.imageEdit = undefined; this.imageRefresh = undefined; this.imageSignature = undefined; this.imageFailure = false;
         this.pickers.forEach(picker => picker.destroy()); this.pickers = []; this.targets.hide();
@@ -193,7 +193,7 @@ export class Composer {
     getLocalPromptCommand() {return this.commands.hasChosen(this.draft.text) ? undefined : parseLocalPromptCommand(this.draft.text);}
     get commandDraft(): boolean {return this.snapshot?.commands !== undefined && isCommandInput(this.draft.text);}
     setActive(active: boolean): void {this.active = active; if (!active) {this.attachmentPopup?.hide(); this.more.open = false; this.targets.hide(); this.pickers.forEach(picker => picker.hide());} this.plugins.setActive(active); this.commands.setActive(active); if (!active) {
-        this.search?.abort(); this.imageEdit?.abort(); this.imageRefresh?.abort(); this.imageSignature = undefined; this.candidates.replaceChildren();
+        this.mentionPicker.clear(); this.imageEdit?.abort(); this.imageRefresh?.abort(); this.imageSignature = undefined;
     } else {this.resizeInput(); this.refreshImages();}}
     get uploading(): boolean { return !!this.imageEdit || !!this.imageRefresh || this.imageFailure || this.uploads.size > 0; }
     setText(text: string): void {
@@ -376,27 +376,13 @@ export class Composer {
         }
         if (focused && this.active) this.pickers.find(picker => picker.trigger.dataset.selectorTrigger === focused)?.trigger.focus();
     }
-    private async findResources(): Promise<void> {
-        this.search?.abort(); this.candidates.replaceChildren();
-        const match = this.textarea.value.slice(0, this.textarea.selectionStart).match(/@([^\s@]*)$/);
-        if (!match || !this.options.searchResources) return;
-        const search = this.search = new AbortController(), text = this.draft.text, cursor = this.textarea.selectionStart;
-        try {
-            const candidates = await this.options.searchResources(match[1], { signal: search.signal });
-            if (search.signal.aborted || this.closed || this.draft.text !== text) return;
-            for (const item of candidates) this.candidates.append(button(item.label, () => {
-                this.setText(text.slice(0, cursor - match[0].length) + item.insertText + text.slice(cursor));
-                this.candidates.replaceChildren(); this.textarea.focus();
-            }));
-        } catch (error) { if (!search.signal.aborted) this.options.onError?.(error); }
-    }
     destroy(): void {
         this.attachmentList.destroy(); this.indicators.destroy(); this.stopMenuDismiss?.(); this.stopMenuDismiss = undefined;
         this.targets.destroy(); this.attachmentPopup?.destroy(); this.pickers.forEach(picker => picker.destroy()); this.pickers = [];
         globalThis.removeEventListener('resize', this.resizeInput); delete this.element.dataset.editorComposing;
         this.imageEdit?.abort();
         this.imageRefresh?.abort(); this.releaseImages?.();
-        this.closed = true; this.commands.setActive(false); this.search?.abort();
+        this.closed = true; this.commands.setActive(false); this.mentionPicker.clear(); this.stopInput?.();
         for (const upload of this.uploads.values()) upload.abort.abort();
         this.uploads.clear();
         try {this.plugins.destroy();} finally {this.commands.destroy();}
