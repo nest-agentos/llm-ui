@@ -9,7 +9,7 @@ const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 assert.deepEqual(Object.keys(manifest.dependencies).sort(), ['@nestos/mdxeditor', '@nestos/ui-common']);
 assert.match(manifest.dependencies['@nestos/mdxeditor'], /^\^?\d+\.\d+\.\d+$/);
 for (const key of ['peerDependencies', 'optionalDependencies']) assert.equal(Object.keys(manifest[key] ?? {}).length, 0);
-assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './flow', './flow.css', './forms', './forms.css', './settings', './settings.css', './style.css']);
+assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './flow', './flow.css', './forms', './forms.css', './rooms', './rooms.css', './settings', './settings.css', './style.css']);
 for (const [name, target] of Object.entries(manifest.publishConfig.exports)) {
     for (const path of targets(target))
         assert.ok(existsSync(resolve(root, path)), `${name}: missing published artifact ${path}`);
@@ -61,6 +61,8 @@ function inspectEntry(file) {
     visited.add(file);
     assert.ok(!file.startsWith(resolve(root, 'src/settings') + '/'), `Settings leaked into a main entry: ${file}`);
     assert.notEqual(file, resolve(root, 'src/settings.ts'));
+    assert.notEqual(file, resolve(root, 'src/rooms.ts'));
+    assert.ok(!file.startsWith(resolve(root, 'src/rooms') + '/'), `Rooms leaked into a main entry: ${file}`);
     for (const name of specifiers(readFileSync(file, 'utf8'), file)) {
         if (!name.startsWith('.') || name.endsWith('.css')) continue;
         const base = resolve(dirname(file), name);

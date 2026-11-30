@@ -208,6 +208,10 @@ Import `createSettingsUI` from `@nestos/llm-ui/settings` and styles from `@nesto
 Supply a `SettingsHost` with translations, trusted icons, validation/config codecs and optional option preparation. Editors receive structural service ports; `SettingsEditorOptions` accepts navigation, one-shot anchor hints, resource rename/metadata callbacks and host slots. No backend, VFS, routing or storage policy is bundled. Credential storage notices and icon choices are optional host presentation. Server-side publication and revision checks stay in the supplied service. The main Chat/Flow entries do not load settings.
 
 
+## 房间视图
+
+从 `@nestos/llm-ui/rooms` 导入 `RoomPage`，加载 `@nestos/llm-ui/style.css` 和 `@nestos/llm-ui/rooms.css`。用 `RoomViewOptions` 注入房间快照、成员目标、操作与引用查询，以及翻译、头像和角色配置存储。宿主收到房间变更后可以更新自身的路由和列表。调用 `mount` 装配视图，切换窗口时调用 `setVisible`，关闭时调用 `destroy`。
+
 ## 内容视图与消息时间
 
 消息外框复用 mdxeditor 的 ContentView，历史通过 ContentListView 保留稳定 DOM；工具分组、权限与消息分页仍由 ChatView 管理。正文仍按稳定 part 持有 MDxRenderer，流式更新不重建外框。可选 `onContentSelection(selection, signal)` 将单项或跨项选区交给宿主，库只展示 AI 入口，不持有 Session 服务。

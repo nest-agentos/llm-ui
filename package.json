@@ -12,6 +12,8 @@
     "./forms": "./src/parameter-form.ts",
     "./forms.css": "./src/forms.css",
     "./flow.css": "./src/flow.css",
+    "./rooms": "./src/rooms.ts",
+    "./rooms.css": "./src/rooms.css",
     "./settings": "./src/settings.ts",
     "./settings.css": "./src/settings.css"
   },
@@ -48,6 +50,11 @@
         }
       },
       "./forms.css": "./dist/forms.css",
+      "./rooms": {
+        "types": "./dist/rooms.d.ts",
+        "import": "./dist/rooms.js"
+      },
+      "./rooms.css": "./dist/rooms.css",
       "./settings": {
         "import": {
           "types": "./dist/settings.d.ts",
@@ -70,7 +77,7 @@
     "**/*.css"
   ],
   "scripts": {
-    "build": "vite build && vite build --config vite.flow.config.ts && vite build --config vite.forms.config.ts && vite build --config vite.settings.config.ts && tsup --config tsup.config.ts && node scripts/check-package.mjs",
+    "build": "vite build && vite build --config vite.flow.config.ts && vite build --config vite.forms.config.ts && vite build --config vite.settings.config.ts && vite build --config vite.rooms.config.ts && tsup --config tsup.config.ts && node scripts/check-package.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "prepack": "pnpm build"
