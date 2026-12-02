@@ -91,9 +91,11 @@ function projectRoom(host: RoomPresentation, room: RoomView): Omit<ConversationS
     const allowed: ConversationSnapshot['allowed'][number][] = [];
     if (room.reason !== 'unverified') allowed.push('send');
     if (running || stopping) allowed.push('cancel');
-    const avatars = new Map(room.settings.members.map((member, index) => [member.alias.toLowerCase(), resolveRoomAvatar(host.avatars, member.avatar, index).id]));
+    const speakers = new Map(room.settings.members.map((member, index) => [member.alias.toLowerCase(), {
+        avatar: resolveRoomAvatar(host.avatars, member.avatar, index).id, name: member.displayName,
+    }]));
     return {
-        title: room.settings.title, messages: room.messages.map(message => projectMessage(message, avatars)), interactions: [], allowed,
+        title: room.settings.title, messages: room.messages.map(message => projectMessage(message, speakers)), interactions: [], allowed,
         loading: false, execution: running || stopping ? 'running' : room.reason === 'unverified' ? 'unknown' : 'idle',
         executionRef: room.activeOperationId, submissionMode: 'send', connection: 'online', hasEarlier: false,
         composerIndicators: [{id: 'room-budget', label: t('room.tokenBudget'),
@@ -103,12 +105,13 @@ function projectRoom(host: RoomPresentation, room: RoomView): Omit<ConversationS
     };
 }
 
-function projectMessage(message: RoomMessage, avatars: Map<string, string>): ChatMessage {
+function projectMessage(message: RoomMessage, speakers: Map<string, {avatar: string; name?: string}>): ChatMessage {
     const human = message.speaker === 'user';
-    const avatar = avatars.get(message.speaker.toLowerCase());
+    const speaker = speakers.get(message.speaker.toLowerCase());
+    const label = speaker?.name ? `${speaker.name} (@${message.speaker})` : '@' + message.speaker;
     return {id: message.id, revision: 0, role: human ? 'user' : 'assistant', state: 'complete',
         ...(human ? {acceptance: 'confirmed', submissionId: message.id} : {}),
         parts: [...(human ? [] : [{kind: 'extension' as const, id: 'speaker', type: speakerPart,
-            data: {label: '@' + message.speaker, ...(avatar ? {avatar} : {})}}]),
+            data: {label, ...(speaker?.avatar ? {avatar: speaker.avatar} : {})}}]),
             {kind: 'markdown', id: 'text', text: message.text}]};
 }

@@ -1,11 +1,11 @@
-import type {RoomPresentation, RoomTranslate} from './host';
+import type {RoomPresentation, RoomTemplate, RoomTranslate} from './host';
 import type {
     RoomConclusionPolicy, RoomMember, RoomSettings, RoomSpeakingMode, RoomTarget,
 } from './models';
 import {button, element, field, input, option, textarea} from './controls';
 import {createProfileLibrary} from './member-profiles';
 import {createMemberRow, type MemberRowHandle} from './member-row';
-import {buildPresetSettings, ROOM_PRESETS, type RoomPresetId} from './presets';
+import {buildPresetSettings, effectiveModelKey, suggestRoomTarget} from './presets';
 
 export const newSettings = (): RoomSettings => ({
     title: '', rules: '', members: [], maxTurns: 8, tokenBudget: 32_000,
@@ -51,20 +51,23 @@ export function settingsForm(
     const harnessWarn = element('p', t('room.multiHarnessWarn'));
     harnessWarn.className = 'room__warn';
     harnessWarn.hidden = true;
+    const sharedTarget = element('p', t('room.sharedTarget'));
+    sharedTarget.className = 'room__hint';
     const memberList = element('div');
     const rows: MemberRowHandle[] = [];
     const add = button(t('room.addMember'), () => appendMember(undefined, true));
     const profileLibrary = createProfileLibrary(host, targets, member => {
-        const existing = rows.map(item => item.read().alias);
+        const teammates = rows.map(item => item.read());
+        const existing = teammates.map(item => item.alias);
         const taken = existing.some(item => item.toLowerCase() === member.alias.toLowerCase());
-        const hasModerator = rows.some(item => item.read().role === 'moderator');
+        const hasModerator = teammates.some(item => item.role === 'moderator');
         appendMember({
-            ...member,
+            ...suggestRoomTarget(member, targets),
             alias: taken ? nextAlias(member.alias, existing) : member.alias,
             ...(hasModerator && member.role === 'moderator' ? {role: 'participant'} : {}),
         });
     });
-    membersField.append(profileLibrary.element, memberList, harnessWarn, add);
+    membersField.append(profileLibrary.element, memberList, sharedTarget, harnessWarn, add);
 
     const validation = element('p');
     validation.className = 'room__error';
@@ -87,13 +90,18 @@ export function settingsForm(
         const members = rows.map(row => row.read());
         const harnessCount = members.filter(m => m.target.kind === 'harness' && m.target.id).length;
         harnessWarn.hidden = harnessCount < 2;
+        const assigned = members.flatMap(member => {
+            const target = targets.find(item => item.kind === 'connection' && item.kind === member.target.kind && item.id === member.target.id);
+            return target ? [effectiveModelKey(target, member)] : [];
+        });
+        sharedTarget.hidden = new Set(assigned).size === assigned.length;
         const issue = validateMembers(t, rows, members, speakingMode.value as RoomSpeakingMode, conclusionPolicy.value as RoomConclusionPolicy);
         validation.textContent = issue;
         submit.disabled = !targets.length || !rows.length || !!issue;
         budgetBar.sync();
     };
 
-    const appendMember = (member?: RoomMember, focus = false) => {
+    const appendMember = (member?: RoomMember, focus = false, collapsed = false) => {
         if (rows.length >= 12) return;
         const row = createMemberRow(host, targets, member, {
             onChange: validate,
@@ -119,14 +127,14 @@ export function settingsForm(
                 validate();
             },
             onSaveProfile: () => profileLibrary.saveFromMember(row.read()),
-        }, rows.length);
+        }, rows.length, {collapsed});
         rows.push(row);
         memberList.append(row.element);
         validate();
         if (focus) row.focusAlias();
     };
 
-    const applySettings = (next: RoomSettings) => {
+    const applySettings = (next: RoomSettings, collapsed = false) => {
         name.value = next.title;
         rules.value = next.rules;
         speakingMode.value = next.speakingMode ?? 'handoff';
@@ -135,12 +143,20 @@ export function settingsForm(
         budget.value = String(toBudgetK(next.tokenBudget));
         rows.length = 0;
         memberList.replaceChildren();
-        for (const member of next.members) appendMember(member);
+        for (const member of next.members) appendMember(member, false, collapsed);
         if (!rows.length && targets.length) appendMember();
         validate();
     };
 
-    if (isNew) form.append(presetBar(t, id => applySettings(buildPresetSettings(t, id, targets, name.value))));
+    if (isNew && host.templates?.length) {
+        let suggestedTitle = '';
+        form.append(presetBar(t, host.templates, template => {
+            const title = name.value === suggestedTitle ? '' : name.value;
+            const next = buildPresetSettings(template, targets, title);
+            suggestedTitle = title.trim() ? '' : next.title;
+            applySettings(next, true);
+        }));
+    }
     const speakingField = speakingModeField(t, speakingMode);
     const protocol = section(t('room.section.protocol'), rowGrid(speakingField, field(t('room.conclusionPolicy'), conclusionPolicy)));
     const budgetField = field(t('room.tokenBudget'), budget);
@@ -209,15 +225,28 @@ function speakingModeField(t: RoomTranslate, select: HTMLSelectElement): HTMLEle
     return wrap;
 }
 
-function presetBar(t: RoomTranslate, onPick: (id: RoomPresetId) => void): HTMLElement {
+function presetBar(t: RoomTranslate, templates: readonly RoomTemplate[], onPick: (template: RoomTemplate) => void): HTMLElement {
     const wrap = element('div');
     wrap.className = 'room__presets';
     wrap.append(element('span', t('room.presets')));
-    for (const preset of ROOM_PRESETS) {
-        const btn = button(t(preset.labelKey), () => onPick(preset.id));
+    const description = element('p');
+    description.className = 'room__hint';
+    description.hidden = true;
+    for (const preset of templates) {
+        const btn = button(preset.name, () => {
+            wrap.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+            btn.setAttribute('aria-pressed', 'true');
+            description.textContent = preset.description ?? '';
+            description.hidden = !preset.description;
+            onPick(preset);
+        });
         btn.className = 'room__preset';
+        btn.dataset.template = preset.id;
+        btn.setAttribute('aria-pressed', 'false');
+        if (preset.description) btn.title = preset.description;
         wrap.append(btn);
     }
+    wrap.append(description);
     return wrap;
 }
 
@@ -253,7 +282,7 @@ function validateMembers(
     rows.forEach((row, index) => {
         const alias = members[index].alias;
         let msg = '';
-        if (alias && (!aliasPattern.test(alias) || alias.toLowerCase() === 'user')) msg = t('room.validation.aliasFormat');
+        if (!aliasPattern.test(alias) || alias.toLowerCase() === 'user') msg = t('room.validation.aliasFormat');
         else if (alias && (counts.get(alias.toLowerCase()) ?? 0) > 1) msg = t('room.validation.aliasDuplicate');
         row.setAliasError(msg);
         if (msg) hasAliasError = true;
@@ -261,6 +290,8 @@ function validateMembers(
     const moderators = members.filter(member => member.role === 'moderator').length;
     if (moderators > 1) return t('room.validation.moderatorUnique');
     if ((mode === 'moderator' || policy === 'moderator-only') && moderators !== 1) return t('room.validation.moderatorRequired');
+    if (rows.some(row => !row.hasTarget())) return t('room.validation.targetRequired');
+    if (rows.some(row => !row.hasModel())) return t('room.error.ROOM_MODEL_UNAVAILABLE');
     return hasAliasError ? t('room.error.ROOM_MEMBER_INVALID') : '';
 }
 

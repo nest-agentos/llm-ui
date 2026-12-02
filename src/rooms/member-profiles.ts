@@ -1,91 +1,36 @@
 import {randomUUID} from '../random';
-import {resolveRoomAvatar, type RoomPresentation} from './host';
+import {resolveRoomAvatar, type RoomPresentation, type RoomRoleDefinition, type RoomRoleProfile} from './host';
+import {materializeRoomRole} from './presets';
 import type {RoomMember, RoomTarget} from './models';
 import {button, element, option} from './controls';
 import {createMemberRow, type MemberRowHandle} from './member-row';
 
-export type ProfileGroup = 'eng' | 'pro' | 'custom';
-type FilterGroup = 'all' | ProfileGroup;
-
-export interface RoomMemberProfile {
-    id: string;
-    group?: ProfileGroup;
-    member: RoomMember;
-}
-
-interface BuiltinProfileSeed {
-    id: string;
-    group: Exclude<ProfileGroup, 'custom'>;
-    avatar: string;
-    role?: 'moderator';
-    maxOutputTokens: number;
-    promptKey: string;
-}
-
 const MAX_PROFILES = 60;
 
-const BUILTIN_PROFILE_SEEDS: readonly BuiltinProfileSeed[] = [
-    {id: 'builtin-lead', group: 'eng', avatar: 'lead', role: 'moderator', maxOutputTokens: 512, promptKey: 'room.profilePrompt.lead'},
-    {id: 'builtin-architect', group: 'eng', avatar: 'architect', maxOutputTokens: 1024, promptKey: 'room.profilePrompt.architect'},
-    {id: 'builtin-critic', group: 'eng', avatar: 'critic', maxOutputTokens: 1024, promptKey: 'room.profilePrompt.critic'},
-    {id: 'builtin-product', group: 'eng', avatar: 'compass', maxOutputTokens: 512, promptKey: 'room.profilePrompt.compass'},
-    {id: 'builtin-security', group: 'eng', avatar: 'shield', maxOutputTokens: 512, promptKey: 'room.profilePrompt.shield'},
-    {id: 'builtin-engineer', group: 'eng', avatar: 'terminal', maxOutputTokens: 1024, promptKey: 'room.profilePrompt.terminal'},
-    {id: 'builtin-qa', group: 'eng', avatar: 'lab', maxOutputTokens: 512, promptKey: 'room.profilePrompt.lab'},
-    {id: 'builtin-creative', group: 'eng', avatar: 'spark', maxOutputTokens: 512, promptKey: 'room.profilePrompt.spark'},
-    {id: 'builtin-strategist', group: 'pro', avatar: 'strategist', maxOutputTokens: 1024, promptKey: 'room.profilePrompt.strategist'},
-    {id: 'builtin-analyst', group: 'pro', avatar: 'analyst', maxOutputTokens: 1024, promptKey: 'room.profilePrompt.analyst'},
-    {id: 'builtin-legal', group: 'pro', avatar: 'legal', maxOutputTokens: 1024, promptKey: 'room.profilePrompt.legal'},
-    {id: 'builtin-marketing', group: 'pro', avatar: 'marketing', maxOutputTokens: 512, promptKey: 'room.profilePrompt.marketing'},
-    {id: 'builtin-growth', group: 'pro', avatar: 'growth', maxOutputTokens: 512, promptKey: 'room.profilePrompt.growth'},
-    {id: 'builtin-researcher', group: 'pro', avatar: 'researcher', maxOutputTokens: 1024, promptKey: 'room.profilePrompt.researcher'},
-    {id: 'builtin-designer', group: 'pro', avatar: 'designer', maxOutputTokens: 512, promptKey: 'room.profilePrompt.designer'},
-    {id: 'builtin-editor', group: 'pro', avatar: 'editor', maxOutputTokens: 512, promptKey: 'room.profilePrompt.editor'},
-    {id: 'builtin-finance', group: 'pro', avatar: 'finance', maxOutputTokens: 512, promptKey: 'room.profilePrompt.finance'},
-    {id: 'builtin-coach', group: 'pro', avatar: 'coach', maxOutputTokens: 512, promptKey: 'room.profilePrompt.coach'},
-];
-
-export function builtinMemberProfiles(host: RoomPresentation, targets: RoomTarget[]): RoomMemberProfile[] {
-    const t = host.translate;
-    const defaultTarget = targets.find(item => item.kind === 'connection') ?? targets[0];
-    const target: RoomMember['target'] = defaultTarget
-        ? {kind: defaultTarget.kind, id: defaultTarget.id}
-        : {kind: 'connection', id: ''};
-    return BUILTIN_PROFILE_SEEDS.map(seed => ({
-        id: seed.id,
-        group: seed.group,
-        member: {
-            alias: t(`room.avatarName.${seed.avatar}`),
-            avatar: seed.avatar,
-            ...(seed.role ? {role: seed.role} : {}),
-            maxOutputTokens: seed.maxOutputTokens,
-            instructions: t(seed.promptKey),
-            target,
-        },
-    }));
-}
-
-export function loadMemberProfiles(host: RoomPresentation, targets: RoomTarget[] = []): RoomMemberProfile[] {
+function loadMemberProfiles(host: RoomPresentation): RoomRoleProfile[] {
     const raw = host.profiles.read();
-    if (!Array.isArray(raw)) return builtinMemberProfiles(host, targets);
-    return raw.filter((item): item is RoomMemberProfile =>
-        !!item && typeof item.id === 'string' && !!item.member && typeof item.member.alias === 'string'
-        && !!item.member.target && typeof item.member.target.id === 'string');
+    if (!Array.isArray(raw)) return [...host.builtinRoles ?? []];
+    return raw.filter((item): item is RoomRoleProfile =>
+        !!item && typeof item.id === 'string' && typeof item.member?.alias === 'string'
+        && typeof item.member.instructions === 'string' && (!item.member.target
+            || ['connection', 'harness'].includes(item.member.target.kind) && typeof item.member.target.id === 'string'));
 }
 
-function saveMemberProfiles(host: RoomPresentation, profiles: RoomMemberProfile[]): void {
+function saveMemberProfiles(host: RoomPresentation, profiles: RoomRoleProfile[]): void {
     host.profiles.write(profiles.slice(0, MAX_PROFILES));
 }
 
-export function upsertMemberProfile(host: RoomPresentation, member: RoomMember, targets: RoomTarget[], editId?: string): RoomMemberProfile[] {
-    const list = loadMemberProfiles(host, targets);
-    const clean: RoomMember = {
+export function upsertMemberProfile(host: RoomPresentation, member: RoomMember, editId?: string): RoomRoleProfile[] {
+    const list = loadMemberProfiles(host);
+    const clean: RoomRoleDefinition = {
         alias: member.alias.trim(),
+        ...(member.displayName ? {displayName: member.displayName} : {}),
         instructions: member.instructions,
-        target: {kind: member.target.kind, id: member.target.id},
+        ...(member.target.id ? {target: {...member.target}} : {}),
         ...(member.avatar ? {avatar: member.avatar} : {}),
         ...(member.role === 'moderator' ? {role: 'moderator'} : {}),
         ...(member.modelId ? {modelId: member.modelId} : {}),
+        ...(member.tier ? {tier: member.tier} : {}),
         ...(member.reasoningEffort ? {reasoningEffort: member.reasoningEffort} : {}),
         ...(member.maxOutputTokens !== undefined ? {maxOutputTokens: member.maxOutputTokens} : {}),
     };
@@ -99,14 +44,14 @@ export function upsertMemberProfile(host: RoomPresentation, member: RoomMember, 
     return next;
 }
 
-export function deleteMemberProfile(host: RoomPresentation, id: string, targets: RoomTarget[]): RoomMemberProfile[] {
-    const next = loadMemberProfiles(host, targets).filter(item => item.id !== id);
+export function deleteMemberProfile(host: RoomPresentation, id: string): RoomRoleProfile[] {
+    const next = loadMemberProfiles(host).filter(item => item.id !== id);
     saveMemberProfiles(host, next);
     return next;
 }
 
-export function resetMemberProfiles(host: RoomPresentation, targets: RoomTarget[]): RoomMemberProfile[] {
-    const next = builtinMemberProfiles(host, targets);
+export function resetMemberProfiles(host: RoomPresentation): RoomRoleProfile[] {
+    const next = [...host.builtinRoles ?? []];
     saveMemberProfiles(host, next);
     return next;
 }
@@ -119,7 +64,7 @@ export interface ProfileLibraryHandle {
 export function createProfileLibrary(
     host: RoomPresentation,
     targets: RoomTarget[],
-    onPick: (member: RoomMember) => void,
+    onPick: (member: RoomRoleDefinition) => void,
 ): ProfileLibraryHandle {
     const t = host.translate;
     const root = element('div');
@@ -133,16 +78,17 @@ export function createProfileLibrary(
     panel.className = 'room__profiles-panel';
     panel.hidden = true;
 
-    let activeGroup: FilterGroup = 'all';
+    let activeGroup = 'all';
     let editingId: string | undefined;
     let editorHandle: MemberRowHandle | undefined;
-    let profiles = loadMemberProfiles(host, targets);
+    let profiles = loadMemberProfiles(host);
 
-    const groups: readonly FilterGroup[] = ['all', 'eng', 'pro', 'custom'];
-    for (const group of groups) groupSelect.append(option(group, t(`room.profiles.group.${group}`)));
+    groupSelect.append(option('all', t('room.profiles.group.all')));
+    for (const group of host.roleGroups ?? []) groupSelect.append(option(group.id, group.label));
+    groupSelect.append(option('custom', t('room.profiles.group.custom')));
     groupSelect.value = activeGroup;
     groupSelect.onchange = () => {
-        activeGroup = groupSelect.value as FilterGroup;
+        activeGroup = groupSelect.value;
         renderChips();
     };
 
@@ -155,13 +101,6 @@ export function createProfileLibrary(
     manageBtn.setAttribute('aria-expanded', 'false');
     bar.append(element('span', t('room.profiles.title')), groupSelect, manageBtn);
     root.append(bar, chips, panel);
-
-    const resolveMemberForRoom = (member: RoomMember): RoomMember => {
-        const hasTarget = targets.some(item => item.kind === member.target.kind && item.id === member.target.id);
-        if (hasTarget || !targets.length) return {...member};
-        const fallback = targets.find(item => item.kind === 'connection') ?? targets[0];
-        return {...member, target: {kind: fallback.kind, id: fallback.id}, modelId: undefined, reasoningEffort: undefined};
-    };
 
     const renderChips = () => {
         chips.replaceChildren();
@@ -176,20 +115,22 @@ export function createProfileLibrary(
         }
         visible.forEach((profile, index) => {
             const avatar = resolveRoomAvatar(host.avatars, profile.member.avatar, index);
-            const chip = button('', () => onPick(resolveMemberForRoom(profile.member)));
+            const chip = button('', () => onPick(profile.member));
             chip.className = 'room__profile-chip';
             const icon = element('span', avatar.icon);
             icon.className = 'room__speaker-avatar';
             icon.style.setProperty('--room-avatar-color', avatar.color);
-            const text = profile.member.modelId ? `${profile.member.alias} · ${profile.member.modelId}` : profile.member.alias;
+            const name = profile.member.displayName ?? profile.member.alias;
+            const text = profile.member.modelId ? `${name} · ${profile.member.modelId}` : name;
+            chip.title = `@${profile.member.alias} · ${profile.member.instructions}`;
             chip.append(icon, document.createTextNode(text));
             chips.append(chip);
         });
     };
 
-    const openEditor = (profile?: RoomMemberProfile) => {
+    const openEditor = (profile?: RoomRoleProfile) => {
         editingId = profile?.id;
-        renderPanel(true, profile?.member);
+        renderPanel(true, profile && materializeRoomRole(profile.member));
     };
 
     const renderPanel = (showEditor = false, draft?: RoomMember) => {
@@ -204,14 +145,15 @@ export function createProfileLibrary(
             icon.className = 'room__speaker-avatar';
             icon.style.setProperty('--room-avatar-color', avatar.color);
             const meta = [profile.member.modelId, profile.member.reasoningEffort].filter(Boolean).join(' / ');
-            const label = element('span', meta ? `${profile.member.alias} (${meta})` : profile.member.alias);
+            const name = profile.member.displayName ?? profile.member.alias;
+            const label = element('span', meta ? `${name} (${meta})` : name);
             const actions = element('div');
             actions.className = 'room__member-tools';
             actions.append(
-                button(t('room.profiles.use'), () => onPick(resolveMemberForRoom(profile.member))),
+                button(t('room.profiles.use'), () => onPick(profile.member)),
                 button(t('room.editArtifact'), () => openEditor(profile)),
                 button(t('room.removeMember'), () => {
-                    profiles = deleteMemberProfile(host, profile.id, targets);
+                    profiles = deleteMemberProfile(host, profile.id);
                     renderChips();
                     renderPanel();
                 }),
@@ -237,8 +179,8 @@ export function createProfileLibrary(
                 button(t('room.cancel'), () => renderPanel(false)),
                 button(t('room.save'), () => {
                     const value = editorHandle!.read();
-                    if (!value.alias || !value.target.id) return;
-                    profiles = upsertMemberProfile(host, value, targets, editingId);
+                    if (!value.alias) return;
+                    profiles = upsertMemberProfile(host, value, editingId);
                     editingId = undefined;
                     renderChips();
                     renderPanel(false);
@@ -252,7 +194,7 @@ export function createProfileLibrary(
             const addBtn = button(t('room.profiles.new'), () => openEditor());
             addBtn.disabled = !targets.length;
             const resetBtn = button(t('room.profiles.reset'), () => {
-                profiles = resetMemberProfiles(host, targets);
+                profiles = resetMemberProfiles(host);
                 renderChips();
                 renderPanel();
             });
@@ -265,8 +207,8 @@ export function createProfileLibrary(
     return {
         element: root,
         saveFromMember: member => {
-            if (!member.alias.trim() || !member.target.id) return;
-            profiles = upsertMemberProfile(host, member, targets);
+            if (!member.alias.trim()) return;
+            profiles = upsertMemberProfile(host, member);
             renderChips();
             if (!panel.hidden) renderPanel();
         },

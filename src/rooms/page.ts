@@ -11,7 +11,7 @@ export interface RoomViewOptions {
     presentation: RoomPresentation;
     roomId?: string;
     targets(): Promise<import('./models').RoomTarget[]>;
-    read(operationId: string): Promise<RoomView>;
+    read(operationId: string, roomId?: string): Promise<RoomView>;
     change(action: RoomAction, operationId: string, roomId: string): Promise<RoomView>;
     mentions(query: string): Promise<readonly ResourceCandidate[]>;
     preview(text: string): Promise<RoomReferencePreview>;
@@ -30,8 +30,9 @@ export class RoomPage {
     private chatMount?: Promise<void>;
     private readonly blackboard: Blackboard;
     private readonly configure: HTMLButtonElement;
-    private readonly op = randomUUID();
-    private readonly newRoomId = randomUUID();
+    private newRoomId = randomUUID();
+    private pendingSave?: {key: string; operationId: string; revision: number; settings: RoomSettings};
+    private saving = false;
     private state?: RoomView;
     private timer?: ReturnType<typeof setTimeout>;
     private observing?: MutationObserver;
@@ -78,7 +79,10 @@ export class RoomPage {
         try {
             if (this.options.roomId) await this.refreshRoom();
             else if (!this.editing) await this.edit();
-        } catch (error) {this.error(error);}
+        } catch (error) {
+            if (this.state) this.error(error);
+            else this.showReadRetry(error);
+        }
     }
     private async edit(): Promise<void> {
         if (this.editing || this.disposed) return;
@@ -86,6 +90,7 @@ export class RoomPage {
         try {
             const targets = await this.options.targets();
             if (this.disposed) return;
+            this.alerts.replaceChildren();
             const baseline = this.state;
             const isNew = !this.options.roomId;
             if (isNew) this.body.hidden = true;
@@ -98,20 +103,71 @@ export class RoomPage {
                 isNew,
             ));
             this.settings.querySelector('input')?.focus();
-        } catch (error) {this.editing = false; this.body.hidden = false; this.error(error);}
+        } catch (error) {this.editing = false; this.body.hidden = false; this.showReadRetry(error, () => this.edit());}
     }
     private async saveSettings(settings: RoomSettings, revision: number): Promise<void> {
+        const key = JSON.stringify({revision, settings});
+        if (this.pendingSave && this.pendingSave.key !== key) {
+            this.showSaveRecovery();
+            return;
+        }
+        const request = this.pendingSave ??= {key, operationId: randomUUID(), revision, settings};
+        await this.submitSettings(request);
+    }
+    private async submitSettings(request: NonNullable<RoomPage['pendingSave']>): Promise<void> {
+        if (this.saving || this.pendingSave !== request) return;
+        this.saving = true;
+        const roomId = this.options.roomId ?? this.newRoomId;
         try {
-            const room = await this.options.change({kind: 'save', revision, settings},
-                this.options.roomId ? randomUUID() : this.op, this.options.roomId ?? this.newRoomId);
-            if (this.disposed) return;
+            const room = await this.options.change({kind: 'save', revision: request.revision, settings: request.settings},
+                request.operationId, roomId);
+            await this.settingsSaved(room);
+        } catch (error) {
+            const failure = error as {outcome?: string; code?: string};
+            if (failure?.outcome === 'unknown') this.showSaveRecovery();
+            else {this.pendingSave = undefined; this.error(error);}
+        } finally {this.saving = false;}
+    }
+    private async settingsSaved(room: RoomView): Promise<void> {
+        this.pendingSave = undefined;
+        if (this.disposed) return;
+        this.alerts.replaceChildren();
+        if (this.options.roomId) {
+            this.closeSettings(); this.render(room); return;
+        }
+        this.options.changed(room);
+        const open = button(this.options.presentation.translate('room.openCreated'), () => {void reveal();});
+        const reveal = async () => {
+            open.disabled = true;
+            try {await this.options.open(room.id);}
+            catch (error) {this.error(error); open.disabled = false; return;}
+            this.newRoomId = randomUUID();
             this.closeSettings();
-            if (this.options.roomId) this.render(room);
-            else {
-                this.options.changed(room);
-                await this.options.open(room.id);
-            }
-        } catch (error) {this.error(error);}
+        };
+        this.settings.replaceChildren(open);
+        await reveal();
+    }
+    private showSaveRecovery(): void {
+        const request = this.pendingSave;
+        if (!request || this.disposed) return;
+        const t = this.options.presentation.translate;
+        const retry = button(t('room.checkSave'), () => {
+            retry.disabled = true;
+            void this.checkSave(request).finally(() => {retry.disabled = false;});
+        });
+        this.alerts.replaceChildren(document.createTextNode(t('room.savePending') + ' '), retry);
+    }
+    private async checkSave(request: NonNullable<RoomPage['pendingSave']>): Promise<void> {
+        if (this.saving || this.pendingSave !== request) return;
+        const roomId = this.options.roomId ?? this.newRoomId;
+        try {
+            const room = await this.options.read(request.operationId, roomId);
+            if (this.pendingSave !== request || this.saving) return;
+            if (room.operationAccepted) {await this.settingsSaved(room); return;}
+        } catch (error) {
+            if ((error as {code?: string})?.code !== 'ROOM_NOT_FOUND') {this.showSaveRecovery(); return;}
+        }
+        await this.submitSettings(request);
     }
     private closeSettings(): void {
         this.editing = false; this.body.hidden = false; this.settings.replaceChildren();
@@ -132,7 +188,10 @@ export class RoomPage {
         this.reading = true;
         try {
             const result = await this.options.read(randomUUID());
-            if (!this.disposed) this.render(result);
+            if (!this.disposed) {
+                if (!this.state) this.alerts.replaceChildren();
+                this.render(result);
+            }
         } finally {this.reading = false; if (this.dirty) this.invalidate();}
     }
     private async apply(change: RoomAction, operationId?: string): Promise<boolean> {
@@ -163,7 +222,7 @@ export class RoomPage {
     private buildConversation(): void {
         const grid = element('div'), container = element('section'), actions = element('div');
         grid.className = 'room__grid'; container.className = 'room__chat'; actions.className = 'room__actions';
-        actions.append(this.configure, button(this.options.presentation.translate('room.refresh'), () => {void this.activate();}));
+        actions.append(this.configure);
         grid.append(container, this.blackboard.element);
         this.body.replaceChildren(actions, this.status, grid);
         const roomId = this.options.roomId!;
@@ -179,6 +238,7 @@ export class RoomPage {
     private renderStatus(room: RoomView): void {
         this.status.className = 'room__status';
         const key = room.reason === 'unverified' && !room.nativeSession ? 'room.state.noReceipt'
+            : room.reason === 'target-unavailable' && room.errorCode === 'ROOM_MODEL_UNAVAILABLE' ? 'room.error.ROOM_MODEL_UNAVAILABLE'
             : (room.reason === 'failed' && failureLabels.get(room.errorCode ?? '')) || `room.state.${room.reason}`;
         const label = element('span', this.options.presentation.translate(key, {speaker: room.speaker ?? ''}));
         label.setAttribute('role', 'status');
@@ -192,6 +252,15 @@ export class RoomPage {
     }
     private error(error: unknown): void {
         if (!this.disposed) this.alerts.textContent = errorText(this.options.presentation.translate, error);
+    }
+    private showReadRetry(error: unknown, read = () => this.activate()): void {
+        if (this.disposed) return;
+        this.error(error);
+        const retry = button(this.options.presentation.translate('room.refresh'), () => {
+            retry.disabled = true;
+            void read().finally(() => {retry.disabled = false;});
+        });
+        this.alerts.append(document.createTextNode(' '), retry);
     }
     async destroy(): Promise<void> {
         this.disposed = true;

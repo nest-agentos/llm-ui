@@ -1,11 +1,16 @@
 import type {RoomPresentation, RoomTranslate} from './host';
 import {resolveRoomAvatar} from './host';
-import type {RoomMember, RoomMemberRole, RoomTarget, RoomTargetModel} from './models';
+import type {RoomMember, RoomMemberRole, RoomMemberTier, RoomTarget, RoomTargetModel} from './models';
 import {button, element, field, input, option, textarea} from './controls';
+import {defaultRoomConnection} from './presets';
+
+const defaultOutputTokens = 16_384;
 
 export interface MemberRowHandle {
     element: HTMLElement;
     read(): RoomMember;
+    hasTarget(): boolean;
+    hasModel(): boolean;
     setOrder(index: number, total: number, isFirst: boolean): void;
     setAliasError(message: string): void;
     focusAlias(): void;
@@ -21,6 +26,7 @@ export interface MemberRowCallbacks {
 
 export interface MemberRowOptions {
     compactTools?: boolean;
+    collapsed?: boolean;
 }
 
 function targetValue(target: RoomMember['target']): string {
@@ -30,15 +36,16 @@ function targetValue(target: RoomMember['target']): string {
 function buildTargetSelect(t: RoomTranslate, targets: RoomTarget[], member?: RoomMember): HTMLSelectElement {
     const select = element('select');
     select.required = true;
-    if (!targets.length) select.append(option('', '—'));
+    select.append(option('', t('room.selectTarget')));
     appendGroup(select, t('room.connection'), targets.filter(item => item.kind === 'connection'));
     appendGroup(select, t('room.harness'), targets.filter(item => item.kind === 'harness'));
     if (member && member.target.id) {
         const value = targetValue(member.target);
         if (!targets.some(item => targetValue(item) === value)) select.append(option(value, t('room.targetMissing')));
         select.value = value;
-    } else if (targets.length) {
-        select.value = targetValue(targets[0]);
+    } else if (!member) {
+        const preferred = defaultRoomConnection(targets) ?? (targets.length === 1 && targets[0].kind === 'harness' ? targets[0] : undefined);
+        if (preferred) select.value = targetValue(preferred);
     }
     return select;
 }
@@ -58,23 +65,25 @@ function buildSelect<T extends string>(options: readonly [T, string][], current:
     return select;
 }
 
-function populateModels(t: RoomTranslate, select: HTMLSelectElement, target: RoomTarget | undefined, selectedId?: string): RoomTargetModel[] {
+function populateModels(t: RoomTranslate, select: HTMLSelectElement, target: RoomTarget | undefined, tierId?: string, selectedId?: string): RoomTargetModel[] {
     const models = target?.models ?? [];
-    const defaultModel = models.find(item => item.id === target?.defaultModelId);
-    const defaultLabel = defaultModel ? `${t('room.defaultChoice')} (${defaultModel.label})` : t('room.defaultChoice');
+    const defaultModel = models.find(item => item.id === tierId);
+    const mode = target?.kind === 'connection' ? t('room.modelByTier') : t('room.defaultChoice');
+    const defaultLabel = defaultModel ? `${mode} (${defaultModel.label})` : mode;
     select.replaceChildren(option('', defaultLabel), ...models.map(item => option(item.id, item.label)));
-    if (selectedId && !models.some(item => item.id === selectedId)) select.append(option(selectedId, selectedId));
+    if (selectedId && !models.some(item => item.id === selectedId))
+        select.append(option(selectedId, target?.kind === 'connection' && target.models ? t('room.modelMissing', {model: selectedId}) : selectedId));
     select.value = selectedId ?? '';
     return models;
 }
 
 function populateEfforts(
     t: RoomTranslate,
-    select: HTMLSelectElement, models: RoomTargetModel[], target: RoomTarget | undefined, modelId: string, selectedEffort?: string,
+    select: HTMLSelectElement, models: RoomTargetModel[], target: RoomTarget | undefined, modelId: string, tierId?: string, selectedEffort?: string,
 ): boolean {
-    const activeModelId = modelId || target?.defaultModelId;
+    const activeModelId = modelId || tierId;
     const efforts = models.find(item => item.id === activeModelId)?.reasoningEfforts ?? [];
-    const defaultEffort = !modelId ? target?.defaultReasoningEffort : undefined;
+    const defaultEffort = activeModelId === target?.defaultModelId ? target?.defaultReasoningEffort : undefined;
     const defaultOpt = efforts.find(item => item.id === defaultEffort);
     const defaultLabel = defaultOpt ? `${t('room.defaultChoice')} (${defaultOpt.label})` : t('room.defaultChoice');
     select.replaceChildren(option('', defaultLabel), ...efforts.map(item => option(item.id, item.label)));
@@ -130,13 +139,17 @@ export function createMemberRow(
     targets: RoomTarget[], member: RoomMember | undefined, callbacks: MemberRowCallbacks, defaultIndex = 0, options?: MemberRowOptions,
 ): MemberRowHandle {
     const t = host.translate;
-    const row = element('div');
+    const row = element('details');
     row.className = 'room__member';
+    const summary = element('summary'), contents = element('div');
+    contents.className = 'room__member-body';
     const initialAvatar = resolveRoomAvatar(host.avatars, member?.avatar, defaultIndex);
     let autoAlias = !member?.alias;
     const alias = input(member?.alias ?? avatarDefaultName(t, initialAvatar.id));
     alias.required = true;
     alias.maxLength = 24;
+    const displayName = input(member?.displayName ?? '');
+    displayName.maxLength = 64;
     const avatar = createAvatarControl(host, member?.avatar, defaultIndex, id => {
         if (!alias.value.trim() || autoAlias) {
             alias.value = avatarDefaultName(t, id);
@@ -178,8 +191,10 @@ export function createMemberRow(
         ['512', t('room.verbosity.512')],
         ['1024', t('room.verbosity.1024')],
         ['2048', t('room.verbosity.2048')],
+        ['4096', t('room.verbosity.4096')],
         ['8192', t('room.verbosity.8192')],
-    ], String(member?.maxOutputTokens ?? 2048));
+        [String(defaultOutputTokens), t('room.verbosity.16384')],
+    ], String(member?.maxOutputTokens ?? defaultOutputTokens));
     if (!verbosity.value && member?.maxOutputTokens) {
         const saved = String(member.maxOutputTokens);
         verbosity.append(option(saved, saved));
@@ -190,16 +205,22 @@ export function createMemberRow(
 
     const modelField = field(t('room.model'), model);
     const effortField = field(t('room.reasoningEffort'), effort);
+    const tier = buildSelect<RoomMemberTier>([
+        ['standard', t('room.tier.standard')], ['fast', t('room.tier.fast')], ['optimal', t('room.tier.optimal')],
+    ], member?.tier ?? 'standard');
+    const tierField = field(t('room.tier'), tier);
     const verbosityField = field(t('room.verbosity'), verbosity);
     const hint = element('p', t('room.nativeBudget'));
     hint.className = 'room__hint';
 
     let currentModels: RoomTargetModel[] = [];
     const selectedTarget = () => targets.find(item => targetValue(item) === target.value);
+    const tierModel = (chosen = selectedTarget()) => chosen?.tierModelIds?.[tier.value as RoomMemberTier] ?? chosen?.defaultModelId;
 
     const syncEfforts = (savedEffort?: string) => {
         const chosenTarget = selectedTarget();
-        effortField.hidden = !populateEfforts(t, effort, currentModels, chosenTarget, model.value, savedEffort);
+        effortField.hidden = !populateEfforts(t, effort, currentModels, chosenTarget, model.value, tierModel(chosenTarget), savedEffort);
+        tierField.hidden = chosenTarget?.kind !== 'connection' || !!model.value;
     };
 
     const syncTarget = (savedModel?: string, savedEffort?: string) => {
@@ -207,50 +228,73 @@ export function createMemberRow(
         const isHarness = target.value.startsWith('harness:');
         hint.hidden = !isHarness;
         verbosityField.hidden = isHarness;
-        currentModels = populateModels(t, model, chosenTarget, savedModel);
+        currentModels = populateModels(t, model, chosenTarget, tierModel(chosenTarget), savedModel);
         modelField.hidden = !chosenTarget || (!currentModels.length && !savedModel);
         syncEfforts(savedEffort);
     };
 
     target.onchange = () => {syncTarget(); callbacks.onChange();};
     model.onchange = () => {syncEfforts(); callbacks.onChange();};
+    tier.onchange = () => {syncTarget(); callbacks.onChange();};
     effort.onchange = () => callbacks.onChange();
     alias.oninput = () => {autoAlias = !alias.value.trim(); callbacks.onChange();};
+    displayName.oninput = () => callbacks.onChange();
     role.onchange = () => callbacks.onChange();
     verbosity.onchange = () => callbacks.onChange();
     syncTarget(member?.modelId, member?.reasoningEffort);
 
     const identityRow = element('div');
     identityRow.className = 'room__member-grid';
-    identityRow.append(field(t('room.alias'), alias), field(t('room.role'), role), verbosityField);
+    identityRow.append(field(t('room.displayName'), displayName), field(t('room.alias'), alias), field(t('room.role'), role), verbosityField);
     const runtimeRow = element('div');
     runtimeRow.className = 'room__member-grid';
-    runtimeRow.append(field(t('room.target'), target), modelField, effortField);
-    row.append(head, avatar.picker, identityRow, aliasError, runtimeRow, field(t('room.prompt'), instructions), hint);
+    runtimeRow.append(field(t('room.target'), target), modelField, effortField, tierField);
+    contents.append(head, avatar.picker, identityRow, aliasError, runtimeRow, field(t('room.prompt'), instructions), hint);
+    row.append(summary, contents);
+    const hasModel = () => {
+        const chosen = selectedTarget();
+        return !model.value || chosen?.kind !== 'connection' || !chosen.models || currentModels.some(item => item.id === model.value);
+    };
+    row.open = !options?.collapsed || !selectedTarget() || !hasModel();
+    const syncSummary = () => {
+        const chosen = selectedTarget();
+        const modelId = model.value || tierModel(chosen);
+        const modelName = hasModel() ? currentModels.find(item => item.id === modelId)?.label ?? modelId
+            : t('room.modelMissing', {model: modelId ?? ''});
+        const mention = alias.value.trim() ? '@' + alias.value.trim() : t('room.alias');
+        summary.textContent = [displayName.value.trim(), mention, role.value === 'moderator' ? t('room.role.moderator') : undefined,
+            chosen?.name ?? t('room.selectTarget'), modelName].filter(Boolean).join(' · ');
+    };
+    syncSummary();
 
     return {
         element: row,
+        hasTarget: () => !!selectedTarget(),
+        hasModel,
         read: () => {
             const isHarness = target.value.startsWith('harness:');
             const id = target.value.includes(':') ? target.value.slice(target.value.indexOf(':') + 1) : '';
             const maxOut = Number(verbosity.value);
             return {
                 alias: alias.value.trim(),
+                ...(displayName.value.trim() ? {displayName: displayName.value.trim()} : {}),
                 instructions: instructions.value,
                 target: {kind: isHarness ? 'harness' : 'connection', id},
                 avatar: avatar.value(),
                 ...(role.value === 'moderator' ? {role: 'moderator' as const} : {}),
                 ...(model.value ? {modelId: model.value} : {}),
+                ...(!isHarness && tier.value !== 'standard' ? {tier: tier.value as RoomMemberTier} : {}),
                 ...(effort.value ? {reasoningEffort: effort.value} : {}),
-                ...(!isHarness && maxOut !== 2048 ? {maxOutputTokens: maxOut} : {}),
+                ...(!isHarness ? {maxOutputTokens: maxOut} : {}),
             };
         },
         setOrder: (index, total, isFirst) => {
             badge.textContent = isFirst ? `#${index + 1} · ${t('room.firstSpeaker')}` : `#${index + 1}`;
             up.disabled = index === 0;
             down.disabled = index === total - 1;
+            syncSummary();
         },
         setAliasError: message => {aliasError.textContent = message;},
-        focusAlias: () => alias.focus(),
+        focusAlias: () => {row.open = true; alias.focus();},
     };
 }

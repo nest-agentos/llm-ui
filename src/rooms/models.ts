@@ -12,12 +12,17 @@ export interface RoomTarget {
     kind: 'connection' | 'harness';
     id: string;
     name: string;
+    providerId?: string;
+    isDefault?: boolean;
     models?: RoomTargetModel[];
     defaultModelId?: string;
     defaultReasoningEffort?: string;
+    tierModelIds?: Partial<Record<RoomMemberTier, string>>;
+    configuredTiers?: RoomMemberTier[];
 }
 export interface RoomMember {
     alias: string;
+    displayName?: string;
     target: Pick<RoomTarget, 'kind' | 'id'>;
     instructions: string;
     role?: RoomMemberRole;
@@ -36,13 +41,14 @@ export interface RoomSettings {
     speakingMode?: RoomSpeakingMode;
     conclusionPolicy?: RoomConclusionPolicy;
 }
-export interface RoomSummary {id: string; title: string}
+export interface RoomSummary {id: string; title: string; updatedAt?: number}
 export interface RoomMessage {id: string; speaker: string; text: string}
 export interface RoomArtifact {name: string; content: string; author: string}
 export type RoomReason = 'ready' | 'running' | 'stopping' | 'paused' | 'concluded' | 'turn-limit'
     | 'budget' | 'usage-unavailable' | 'target-unavailable' | 'interaction' | 'failed' | 'unverified';
 export interface RoomView {
     id: string;
+    updatedAt?: number;
     revision: number;
     settings: RoomSettings;
     messages: RoomMessage[];
