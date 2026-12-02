@@ -59,4 +59,5 @@ export {downscaleImageForOcr, type DownscaleOptions} from './image-downscale';
 
 export {DictationControl, type DictationDiagnostic} from './dictation';
 
-export {createOutputView, type OutputEntry} from './output-view';
+export {createOutputView, type OutputEntry, type OutputViewOptions} from './output-view';
+export {createComposerInput, type ComposerInputHandle, type ComposerInputOptions} from './composer-input';

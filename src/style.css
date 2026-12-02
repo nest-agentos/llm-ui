@@ -16,7 +16,23 @@
     overflow-anchor: none;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    padding: 0.75rem 0.9rem;
+    background: transparent;
+    color: var(--llm-text-primary, #1f2937);
+    font-size: 0.84rem;
+    line-height: 1.62;
+    scrollbar-width: thin;
+}
+.llm-output-view[data-empty="true"]::before {
+    content: attr(data-empty-text);
+    display: block;
+    padding-block: 1.75rem;
+    text-align: center;
+    color: var(--llm-text-muted, #9ca3af);
+    font-size: 0.82rem;
 }
 .llm-output-view > div + div {
     margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--llm-border-light, #f3f4f6);
 }

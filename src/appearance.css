@@ -8,6 +8,16 @@
     background: var(--llm-bg-primary, Canvas);
     font-family: var(--llm-font-family, system-ui, sans-serif);
 }
+.llm-chat.llm-chat--embedded {
+    height: auto;
+    background: transparent;
+    overflow: visible;
+}
+.llm-chat.llm-chat--embedded .llm-chat__composer {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+}
 .llm-chat .llm-chat__header {
     min-height: 48px; box-sizing: border-box; flex-wrap: nowrap; gap: 8px;
     padding: 8px 16px; background: var(--llm-bg-secondary, color-mix(in srgb, CanvasText 3%, Canvas));
