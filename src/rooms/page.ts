@@ -5,6 +5,7 @@ import type {RoomAction, RoomReferencePreview, RoomSettings, RoomView} from './m
 import {Blackboard} from './blackboard';
 import {button, element, errorText} from './controls';
 import {RoomChat} from './chat';
+import {RoomRoster} from './roster';
 import {newSettings, settingsForm} from './settings';
 
 export interface RoomViewOptions {
@@ -28,8 +29,13 @@ export class RoomPage {
     private readonly status = element('div');
     private chat?: RoomChat;
     private chatMount?: Promise<void>;
+    private grid?: HTMLElement;
+    private aside?: HTMLElement;
+    private asideOpen = true;
+    private readonly roster: RoomRoster;
     private readonly blackboard: Blackboard;
     private readonly configure: HTMLButtonElement;
+    private readonly asideToggle: HTMLButtonElement;
     private newRoomId = randomUUID();
     private pendingSave?: {key: string; operationId: string; revision: number; settings: RoomSettings};
     private saving = false;
@@ -43,11 +49,19 @@ export class RoomPage {
     private dirty = false;
     private editing = false;
     constructor(private readonly options: RoomViewOptions) {
-        this.blackboard = new Blackboard(options.presentation.translate, (revision, name, content) =>
-            this.apply({kind: 'artifact', revision, name, content}));
-        this.configure = button(options.presentation.translate('room.settings'), () => {void this.edit();});
+        const t = options.presentation.translate;
+        this.roster = new RoomRoster(options.presentation, alias => this.chat?.mention(alias));
+        this.blackboard = new Blackboard(options.presentation, (revision, name, content, operationId) =>
+            this.apply({kind: 'artifact', revision, name, content}, operationId), error => this.error(error));
+        this.configure = button(t('room.settings'), () => {void this.edit();});
+        this.asideToggle = button(t('room.toggleAside'), () => {
+            this.asideOpen = !this.asideOpen;
+            this.syncAside();
+        });
+        this.asideToggle.className = 'room__aside-toggle';
         this.root.className = 'room';
         this.root.dataset.editorComposing = '';
+        this.body.className = 'room__body';
         this.alerts.className = 'room__error'; this.alerts.setAttribute('role', 'alert');
         this.root.append(this.alerts, this.settings, this.body);
     }
@@ -93,7 +107,8 @@ export class RoomPage {
             this.alerts.replaceChildren();
             const baseline = this.state;
             const isNew = !this.options.roomId;
-            if (isNew) this.body.hidden = true;
+            this.body.hidden = true;
+            this.syncMode();
             this.settings.replaceChildren(settingsForm(
                 this.options.presentation,
                 baseline?.settings ?? newSettings(),
@@ -103,7 +118,7 @@ export class RoomPage {
                 isNew,
             ));
             this.settings.querySelector('input')?.focus();
-        } catch (error) {this.editing = false; this.body.hidden = false; this.showReadRetry(error, () => this.edit());}
+        } catch (error) {this.editing = false; this.body.hidden = false; this.syncMode(); this.showReadRetry(error, () => this.edit());}
     }
     private async saveSettings(settings: RoomSettings, revision: number): Promise<void> {
         const key = JSON.stringify({revision, settings});
@@ -170,7 +185,16 @@ export class RoomPage {
         await this.submitSettings(request);
     }
     private closeSettings(): void {
-        this.editing = false; this.body.hidden = false; this.settings.replaceChildren();
+        this.editing = false; this.body.hidden = false; this.settings.replaceChildren(); this.syncMode();
+    }
+    private syncMode(): void {
+        this.root.classList.toggle('room--conversation', !this.editing && !!this.state);
+    }
+    private syncAside(): void {
+        if (this.grid) this.grid.dataset.asideOpen = String(this.asideOpen);
+        if (this.aside) this.aside.hidden = !this.asideOpen;
+        this.asideToggle.setAttribute('aria-expanded', String(this.asideOpen));
+        this.asideToggle.setAttribute('aria-pressed', String(this.asideOpen));
     }
     setVisible(visible: boolean): void {
         this.visible = visible;
@@ -209,22 +233,32 @@ export class RoomPage {
     }
     private render(room: RoomView): void {
         const previous = this.state;
-        if (previous && (previous.revision > room.revision || previous.revision === room.revision && previous.reason === room.reason)) return;
+        if (previous && (previous.revision > room.revision
+            || previous.revision === room.revision && previous.reason === room.reason && previous.speaker === room.speaker)) return;
         this.state = room;
         if (!previous) this.buildConversation();
         if (previous?.settings.title !== room.settings.title) this.options.changed(room);
+        this.syncMode();
         this.renderStatus(room);
+        this.roster.update(room);
         this.chat?.update(room);
-        this.blackboard.update(room.artifacts, room.revision);
+        const authors = new Map(room.settings.members.map(member => [member.alias.toLowerCase(), member.displayName ?? `@${member.alias}`]));
+        this.blackboard.update(room.artifacts, room.revision, authors);
         this.configure.disabled = !!room.activeOperationId;
         this.observe();
     }
     private buildConversation(): void {
-        const grid = element('div'), container = element('section'), actions = element('div');
-        grid.className = 'room__grid'; container.className = 'room__chat'; actions.className = 'room__actions';
-        actions.append(this.configure);
-        grid.append(container, this.blackboard.element);
-        this.body.replaceChildren(actions, this.status, grid);
+        const header = element('header'), grid = element('div'), container = element('section'), aside = element('aside'), actions = element('div');
+        header.className = 'room__header';
+        grid.className = 'room__grid'; container.className = 'room__chat';
+        aside.className = 'room__aside'; actions.className = 'room__actions';
+        actions.append(this.configure, this.asideToggle);
+        header.append(this.status, actions);
+        aside.append(this.roster.element, this.blackboard.element);
+        grid.append(container, aside);
+        this.grid = grid; this.aside = aside;
+        this.syncAside();
+        this.body.replaceChildren(header, grid);
         const roomId = this.options.roomId!;
         this.chat = new RoomChat(this.options.presentation, roomId, () => this.refreshRoom(), error => this.error(error));
         this.chatMount = this.chat.mount(container, {
@@ -237,14 +271,23 @@ export class RoomPage {
     }
     private renderStatus(room: RoomView): void {
         this.status.className = 'room__status';
+        this.status.dataset.reason = room.reason;
         const key = room.reason === 'unverified' && !room.nativeSession ? 'room.state.noReceipt'
             : room.reason === 'target-unavailable' && room.errorCode === 'ROOM_MODEL_UNAVAILABLE' ? 'room.error.ROOM_MODEL_UNAVAILABLE'
             : (room.reason === 'failed' && failureLabels.get(room.errorCode ?? '')) || `room.state.${room.reason}`;
+        const dot = element('span');
+        dot.className = 'room__status-dot';
+        dot.setAttribute('aria-hidden', 'true');
         const label = element('span', this.options.presentation.translate(key, {speaker: room.speaker ?? ''}));
+        label.className = 'room__status-text';
         label.setAttribute('role', 'status');
-        this.status.replaceChildren(label);
+        this.status.replaceChildren(dot, label);
         const native = room.nativeSession;
-        if (room.errorCode) this.status.append(element('span', room.errorCode));
+        if (room.errorCode) {
+            const code = element('span', room.errorCode);
+            code.className = 'room__error-code';
+            this.status.append(code);
+        }
         if (native && room.reason === 'unverified') this.status.append(button(this.options.presentation.translate('room.verify'), () => {void this.apply({kind: 'verify'});}));
         if (native) this.status.append(button(this.options.presentation.translate('room.nativeSession'), () => {
             void this.options.openNative(native.profileId, native.sessionId).catch(error => this.error(error));
@@ -266,7 +309,7 @@ export class RoomPage {
         this.disposed = true;
         document.removeEventListener('visibilitychange', this.observe);
         this.observing?.disconnect(); clearTimeout(this.timer); this.root.remove();
-        await this.chat?.destroy();
+        await Promise.all([this.chat?.destroy(), this.blackboard.destroy()]);
         await this.chatMount?.catch(() => {});
     }
 }

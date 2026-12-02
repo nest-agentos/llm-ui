@@ -3,6 +3,12 @@ import type {RoomMember, RoomSettings} from './models';
 
 export type RoomTranslate = (key: string, params?: Record<string, string>) => string;
 
+export interface RoomMarkdown {
+    getText(): string;
+    focus(): void;
+    destroy(): void | Promise<void>;
+}
+
 export interface RoomAvatar {
     id: string;
     icon: string;
@@ -11,6 +17,12 @@ export interface RoomAvatar {
 
 export interface RoomPresentation {
     translate: RoomTranslate;
+    presentButton?: ChatOptions['presentButton'];
+    onDictationDiagnostic?: ChatOptions['onDictationDiagnostic'];
+    showDictation?: boolean;
+    markdown?: (host: HTMLElement, text: string, editable: boolean) => Promise<RoomMarkdown>;
+    copyIcon?: string;
+    copyMarkdown?: (text: string) => Promise<void>;
     locale?: ChatOptions['locale'];
     avatars: readonly RoomAvatar[];
     profiles: {read(): unknown; write(value: unknown): void};

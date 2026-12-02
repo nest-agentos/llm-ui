@@ -251,6 +251,7 @@ export interface ComposerAttachmentMenuContext {
 }
 export interface ComposerAttachmentMenuAction extends MessageAction {readonly icon?: string}
 export interface ChatOptions {
+    readonly showDictation?: boolean;
     readonly savedPrompts?: import('./saved-prompts').SavedPromptsPort;
     readonly onContentSelection?: (selection: import('@nestos/mdxeditor').ContentSelection, signal: AbortSignal) => Promise<void>;
     /** Enable OCR review by supplying recognition; connection policy stays with the host. */

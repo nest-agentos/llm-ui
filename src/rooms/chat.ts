@@ -35,6 +35,7 @@ export class RoomChat {
             },
         };
         const view = await createChatView(container, {source: this.source, actions: dispatch, operations: createOperationLedger(),
+            showDictation: this.host.showDictation, presentButton: this.host.presentButton, onDictationDiagnostic: this.host.onDictationDiagnostic,
             locale: this.host.locale, translate: key => key === 'inputPlaceholder' ? t('room.message') : key === 'cancel' ? t('room.pause') : undefined,
             searchResources: async (query, {signal}) => {
                 const candidates = await actions.mentions(query);
@@ -62,6 +63,18 @@ export class RoomChat {
     }
     update(room: RoomView): void {
         this.source.publish(projectRoom(this.host, room));
+    }
+    mention(alias: string): void {
+        const view = this.view;
+        if (!view) return;
+        const token = `@${alias}`;
+        const current = view.getDraft().text;
+        const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (!new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i').test(current)) {
+            const prefix = current && !/\s$/.test(current) ? `${current} ` : current;
+            view.setText(`${prefix}${token} `);
+        }
+        view.focus();
     }
     setVisible(visible: boolean): void {
         this.visible = visible;

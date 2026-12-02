@@ -69,6 +69,7 @@ export class Composer {
         this.dictation = new DictationControl({textarea: this.textarea, updateText: text => this.setText(text),
             locale: options.locale, translate: options.translate, presentButton: options.presentButton,
             onDiagnostic: event => this.options.onDictationDiagnostic?.(event)});
+        this.dictation.button.hidden = options.showDictation === false;
         this.indicators = new ComposerIndicators(t);
         this.attachmentList = new ComposerAttachments(this.attachments, t, options.presentButton);
         this.selection = new ComposerSelectors(options.initialDraft?.selection);
@@ -163,6 +164,8 @@ export class Composer {
         this.pickers.forEach(picker => picker.destroy()); this.pickers = []; this.targets.hide();
         this.options = options; this.snapshot = undefined; this.more.open = false; this.selectorSignature = undefined;
         this.attach.hidden = !options.upload;
+        this.dictation.button.hidden = options.showDictation === false;
+        this.setDictationAvailable(this.active);
         if (draft) {
             this.draft = structuredClone(draft); this.selection = new ComposerSelectors(draft.selection);
             this.selectorSignature = undefined; this.selectors.replaceChildren(); this.advanced.replaceChildren();
@@ -199,7 +202,7 @@ export class Composer {
     getLocalPromptCommand() {return this.commands.hasChosen(this.draft.text) ? undefined : parseLocalPromptCommand(this.draft.text);}
     get commandDraft(): boolean {return this.snapshot?.commands !== undefined && isCommandInput(this.draft.text);}
     setDictationAvailable(available: boolean): void {
-        this.dictation.button.disabled = !available || !this.active;
+        this.dictation.button.disabled = !available || !this.active || this.options.showDictation === false;
         if (this.dictation.button.disabled) this.dictation.reset();
     }
     setActive(active: boolean): void {this.active = active; this.setDictationAvailable(active); if (!active) {this.attachmentPopup?.hide(); this.more.open = false; this.targets.hide(); this.pickers.forEach(picker => picker.hide());} this.plugins.setActive(active); this.commands.setActive(active); if (!active) {
