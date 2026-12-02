@@ -178,7 +178,13 @@ export function createMemberRow(
         ['512', t('room.verbosity.512')],
         ['1024', t('room.verbosity.1024')],
         ['2048', t('room.verbosity.2048')],
+        ['8192', t('room.verbosity.8192')],
     ], String(member?.maxOutputTokens ?? 2048));
+    if (!verbosity.value && member?.maxOutputTokens) {
+        const saved = String(member.maxOutputTokens);
+        verbosity.append(option(saved, saved));
+        verbosity.value = saved;
+    }
     const instructions = textarea(member?.instructions ?? '');
     instructions.rows = 2;
 

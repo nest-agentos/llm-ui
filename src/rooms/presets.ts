@@ -54,16 +54,19 @@ export const ROOM_PRESETS: readonly PresetBlueprint[] = [
         labelKey: 'room.preset.panel',
         settings: {
             title: '',
-            rules: 'Evaluate independently without seeing peers. The chair synthesizes agreements and divergences.',
+            rules: 'Address the current question. Separate details stated in the source from interpretations and unverified claims.',
             speakingMode: 'parallel',
             conclusionPolicy: 'moderator-only',
             maxTurns: 6,
             tokenBudget: 32_000,
         },
         members: [
-            {alias: 'reviewer_a', avatar: 'lab', tier: 'standard', maxOutputTokens: 512, instructions: 'Review for simplicity, maintainability, and user experience.'},
-            {alias: 'reviewer_b', avatar: 'shield', tier: 'standard', maxOutputTokens: 512, instructions: 'Review for reliability, security, and performance.'},
-            {alias: 'chair', role: 'moderator', avatar: 'lead', tier: 'optimal', maxOutputTokens: 1024, instructions: 'Combine independent reviews into a prioritized action list.'},
+            {alias: 'reviewer_a', avatar: 'lab', tier: 'standard', maxOutputTokens: 8192,
+                instructions: 'Trace causes and trade-offs in the process. Propose one change and an observable measure of its effect.'},
+            {alias: 'reviewer_b', avatar: 'shield', tier: 'standard', maxOutputTokens: 8192,
+                instructions: 'Examine the impact on the people responsible for carrying out the work. Identify a risk the process analysis might miss and propose a safeguard.'},
+            {alias: 'chair', role: 'moderator', avatar: 'lead', tier: 'optimal', maxOutputTokens: 8192,
+                instructions: 'Answer the user directly. Preserve each reviewer’s distinct insight, qualify unsupported claims, and explain what further evidence matters most.'},
         ],
     },
     {

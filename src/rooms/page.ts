@@ -178,7 +178,8 @@ export class RoomPage {
     }
     private renderStatus(room: RoomView): void {
         this.status.className = 'room__status';
-        const key = room.reason === 'unverified' && !room.nativeSession ? 'room.state.noReceipt' : `room.state.${room.reason}` as const;
+        const key = room.reason === 'unverified' && !room.nativeSession ? 'room.state.noReceipt'
+            : (room.reason === 'failed' && failureLabels.get(room.errorCode ?? '')) || `room.state.${room.reason}`;
         const label = element('span', this.options.presentation.translate(key, {speaker: room.speaker ?? ''}));
         label.setAttribute('role', 'status');
         this.status.replaceChildren(label);
@@ -200,3 +201,10 @@ export class RoomPage {
         await this.chatMount?.catch(() => {});
     }
 }
+
+const failureLabels = new Map([
+    ['UNAUTHORIZED', 'room.state.authorizationDenied'],
+    ['INVALID_API_KEY', 'room.state.authorizationDenied'],
+    ['ROOM_OUTPUT_LIMIT', 'room.state.outputLimit'],
+    ['ROOM_OUTPUT_EMPTY', 'room.state.outputEmpty'],
+]);
