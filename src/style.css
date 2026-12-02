@@ -9,3 +9,14 @@
 @import './prompt-navigation.css';
 @import './composer-indicators.css';
 @import './composer-history.css';
+
+.llm-output-view {
+    min-height: 0;
+    overflow: auto;
+    overflow-anchor: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.llm-output-view > div + div {
+    margin-top: 0.75rem;
+}

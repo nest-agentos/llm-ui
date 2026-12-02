@@ -58,3 +58,5 @@ export type {OcrReviewCallbacks} from './ocr-panel';
 export {downscaleImageForOcr, type DownscaleOptions} from './image-downscale';
 
 export {DictationControl, type DictationDiagnostic} from './dictation';
+
+export {createOutputView, type OutputEntry} from './output-view';
