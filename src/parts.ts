@@ -1,6 +1,6 @@
 import {linkSystemPaths} from './system-paths';
 import type {DisclosureController} from './disclosure';
-import { AssetResolverPlugin, MDxRenderer } from '@nestos/mdxeditor';
+import { AssetResolverPlugin, MathJaxPlugin, MDxRenderer, MermaidPlugin } from '@nestos/mdxeditor';
 import type { ChatOptions, MessagePart, MountedRenderer, RenderContext } from './contracts';
 import { element, errorText } from './dom';
 import { markdownOptions } from './content-policy';
@@ -79,6 +79,8 @@ export class PartView {
             this.markdown = new MDxRenderer({ htmlPolicy: 'literal', assets: this.options.assets, signal: this.abort.signal, documentPath: configured?.documentPath });
             this.markdown.markedExtensions.push(markdownOptions.markedOptions);
             this.markdown.usePlugin(new AssetResolverPlugin());
+            this.markdown.usePlugin(new MathJaxPlugin());
+            if (typeof window.matchMedia === 'function') this.markdown.usePlugin(new MermaidPlugin());
             for (const plugin of configured?.plugins ?? []) this.markdown.usePlugin(plugin);
             this.content = element('div');
             if (part.kind === 'reasoning' || part.disclosureLabel) {
