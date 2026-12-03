@@ -232,7 +232,7 @@ function presetBar(t: RoomTranslate, templates: readonly RoomTemplate[], onPick:
     const description = element('p');
     description.className = 'room__hint';
     description.hidden = true;
-    for (const preset of templates) {
+    const makeButton = (preset: RoomTemplate) => {
         const btn = button(preset.name, () => {
             wrap.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
             btn.setAttribute('aria-pressed', 'true');
@@ -244,7 +244,35 @@ function presetBar(t: RoomTranslate, templates: readonly RoomTemplate[], onPick:
         btn.dataset.template = preset.id;
         btn.setAttribute('aria-pressed', 'false');
         if (preset.description) btn.title = preset.description;
-        wrap.append(btn);
+        return btn;
+    };
+    if (templates.some(item => item.group)) {
+        const groups = new Map<string, RoomTemplate[]>();
+        for (const preset of templates) {
+            const key = preset.group ?? '';
+            const bucket = groups.get(key) ?? [];
+            bucket.push(preset);
+            groups.set(key, bucket);
+        }
+        const grid = element('div');
+        grid.className = 'room__preset-groups';
+        for (const [label, items] of groups) {
+            const row = element('div');
+            row.className = 'room__preset-group';
+            if (label) {
+                const heading = element('span', label);
+                heading.className = 'room__preset-group-label';
+                row.append(heading);
+            }
+            const list = element('div');
+            list.className = 'room__preset-group-items';
+            for (const preset of items) list.append(makeButton(preset));
+            row.append(list);
+            grid.append(row);
+        }
+        wrap.append(grid);
+    } else {
+        for (const preset of templates) wrap.append(makeButton(preset));
     }
     wrap.append(description);
     return wrap;

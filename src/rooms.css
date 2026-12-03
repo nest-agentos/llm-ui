@@ -486,6 +486,10 @@ button.room__participant:hover {
 .room__help-box strong { color: var(--llm-text-primary); }
 .room__presets { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .room__presets > span { font-size: .88rem; color: var(--llm-text-secondary); }
+.room__preset-groups { display: flex; flex-direction: column; gap: .45rem; flex-basis: 100%; }
+.room__preset-group { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.room__preset-group-label { min-width: 5.5rem; font-size: .8rem; font-weight: 600; color: var(--llm-text-secondary); }
+.room__preset-group-items { display: flex; flex-wrap: wrap; gap: .4rem; flex: 1; min-width: 0; }
 .room__preset { padding: .35rem .7rem; font-size: .88rem; background: var(--llm-bg-secondary); }
 .room .room__preset[aria-pressed="true"] { border-color: var(--llm-color-primary); color: var(--llm-color-primary); }
 .room__presets > p { flex-basis: 100%; }

@@ -42,6 +42,7 @@ export type RoomRoleDefinition = Omit<RoomMember, 'target'> & {target?: RoomMemb
 export interface RoomTemplate {
     id: string;
     name: string;
+    group?: string;
     description?: string;
     settings: Omit<RoomSettings, 'title' | 'members'>;
     roles: readonly RoomRoleDefinition[];
