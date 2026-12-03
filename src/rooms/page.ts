@@ -1,8 +1,9 @@
 import {randomUUID} from '../random';
 import type {ResourceCandidate} from '../contracts';
 import type {RoomPresentation} from './host';
-import type {RoomAction, RoomReferencePreview, RoomSettings, RoomView} from './models';
+import type {RoomAction, RoomMessage, RoomReferencePreview, RoomSettings, RoomView} from './models';
 import {Blackboard} from './blackboard';
+import {RoomBranchBar} from './branches';
 import {button, element, errorText} from './controls';
 import {RoomChat} from './chat';
 import {RoomRoster} from './roster';
@@ -32,6 +33,7 @@ export class RoomPage {
     private grid?: HTMLElement;
     private aside?: HTMLElement;
     private asideOpen = true;
+    private readonly branches: RoomBranchBar;
     private readonly roster: RoomRoster;
     private readonly blackboard: Blackboard;
     private readonly configure: HTMLButtonElement;
@@ -50,6 +52,12 @@ export class RoomPage {
     private editing = false;
     constructor(private readonly options: RoomViewOptions) {
         const t = options.presentation.translate;
+        this.branches = new RoomBranchBar(options.presentation, {
+            onCreate: inheritArtifacts => this.apply({kind: 'branch.create', revision: this.state?.revision ?? 0, inheritArtifacts}),
+            onSwitch: branchId => this.apply({kind: 'branch.switch', revision: this.state?.revision ?? 0, branchId}),
+            onRename: (branchId, name) => this.apply({kind: 'branch.rename', revision: this.state?.revision ?? 0, branchId, name}),
+            onDelete: branchId => this.apply({kind: 'branch.delete', revision: this.state?.revision ?? 0, branchId}),
+        });
         this.roster = new RoomRoster(options.presentation, alias => this.chat?.mention(alias));
         this.blackboard = new Blackboard(options.presentation, (revision, name, content, operationId) =>
             this.apply({kind: 'artifact', revision, name, content}, operationId), error => this.error(error));
@@ -234,11 +242,13 @@ export class RoomPage {
     private render(room: RoomView): void {
         const previous = this.state;
         if (previous && (previous.revision > room.revision
-            || previous.revision === room.revision && previous.reason === room.reason && previous.speaker === room.speaker)) return;
+            || previous.revision === room.revision && previous.reason === room.reason
+                && previous.speaker === room.speaker && previous.activeBranchId === room.activeBranchId)) return;
         this.state = room;
         if (!previous) this.buildConversation();
         if (previous?.settings.title !== room.settings.title) this.options.changed(room);
         this.syncMode();
+        this.branches.update(room);
         this.renderStatus(room);
         this.roster.update(room);
         this.chat?.update(room);
@@ -248,12 +258,14 @@ export class RoomPage {
         this.observe();
     }
     private buildConversation(): void {
-        const header = element('header'), grid = element('div'), container = element('section'), aside = element('aside'), actions = element('div');
-        header.className = 'room__header';
+        const header = element('header'), lead = element('div'), grid = element('div');
+        const container = element('section'), aside = element('aside'), actions = element('div');
+        header.className = 'room__header'; lead.className = 'room__header-lead';
         grid.className = 'room__grid'; container.className = 'room__chat';
         aside.className = 'room__aside'; actions.className = 'room__actions';
+        lead.append(this.branches.element, this.status);
         actions.append(this.configure, this.asideToggle);
-        header.append(this.status, actions);
+        header.append(lead, actions);
         aside.append(this.roster.element, this.blackboard.element);
         grid.append(container, aside);
         this.grid = grid; this.aside = aside;
@@ -267,9 +279,21 @@ export class RoomPage {
             read: this.options.read,
             mentions: this.options.mentions,
             preview: this.options.preview,
+            fork: messageId => {
+                if (!this.state) return;
+                void this.apply({kind: 'branch.create', revision: this.state.revision, forkMessageId: messageId, inheritArtifacts: true});
+            },
+            adopt: message => this.adoptMessage(message),
         });
     }
+    private adoptMessage(message: RoomMessage): void {
+        if (!this.state) return;
+        if (!this.asideOpen) {this.asideOpen = true; this.syncAside();}
+        const name = suggestArtifactName(this.options.presentation.translate, this.state, message);
+        this.blackboard.draft(name, message.text);
+    }
     private renderStatus(room: RoomView): void {
+        const t = this.options.presentation.translate;
         this.status.className = 'room__status';
         this.status.dataset.reason = room.reason;
         const key = room.reason === 'unverified' && !room.nativeSession ? 'room.state.noReceipt'
@@ -278,7 +302,7 @@ export class RoomPage {
         const dot = element('span');
         dot.className = 'room__status-dot';
         dot.setAttribute('aria-hidden', 'true');
-        const label = element('span', this.options.presentation.translate(key, {speaker: room.speaker ?? ''}));
+        const label = element('span', t(key, {speaker: room.speaker ?? ''}));
         label.className = 'room__status-text';
         label.setAttribute('role', 'status');
         this.status.replaceChildren(dot, label);
@@ -288,10 +312,35 @@ export class RoomPage {
             code.className = 'room__error-code';
             this.status.append(code);
         }
-        if (native && room.reason === 'unverified') this.status.append(button(this.options.presentation.translate('room.verify'), () => {void this.apply({kind: 'verify'});}));
-        if (native) this.status.append(button(this.options.presentation.translate('room.nativeSession'), () => {
-            void this.options.openNative(native.profileId, native.sessionId).catch(error => this.error(error));
-        }));
+        this.appendStatusActions(room, native);
+    }
+    private appendStatusActions(room: RoomView, native: RoomView['nativeSession']): void {
+        const t = this.options.presentation.translate;
+        if (native && room.reason === 'unverified') {
+            this.status.append(button(t('room.verify'), () => {void this.apply({kind: 'verify'});}));
+        }
+        if (native) {
+            this.status.append(button(t('room.nativeSession'), () => {
+                void this.options.openNative(native.profileId, native.sessionId).catch(error => this.error(error));
+            }));
+        }
+        if (room.activeOperationId) return;
+        const canSteer = room.messages.length > 0 && (room.reason === 'turn-limit' || room.reason === 'paused' || room.reason === 'concluded');
+        if (canSteer) {
+            const nextBtn = button(t('room.continue'), () => {void this.apply({kind: 'continue'});});
+            nextBtn.className = 'room__quick-action';
+            this.status.append(nextBtn);
+        }
+        if (room.messages.length > 0 && (room.reason === 'turn-limit' || room.reason === 'paused')) {
+            const sumBtn = button(t('room.summarize'), () => {void this.apply({kind: 'summarize'});});
+            sumBtn.className = 'room__quick-action';
+            this.status.append(sumBtn);
+        }
+        if (room.reason === 'budget') {
+            const budgetBtn = button(t('room.adjustBudget'), () => {void this.edit();});
+            budgetBtn.className = 'room__quick-action';
+            this.status.append(budgetBtn);
+        }
     }
     private error(error: unknown): void {
         if (!this.disposed) this.alerts.textContent = errorText(this.options.presentation.translate, error);
@@ -308,10 +357,20 @@ export class RoomPage {
     async destroy(): Promise<void> {
         this.disposed = true;
         document.removeEventListener('visibilitychange', this.observe);
-        this.observing?.disconnect(); clearTimeout(this.timer); this.root.remove();
+        this.observing?.disconnect(); clearTimeout(this.timer);
+        this.branches.destroy();
+        this.root.remove();
         await Promise.all([this.chat?.destroy(), this.blackboard.destroy()]);
         await this.chatMount?.catch(() => {});
     }
+}
+
+function suggestArtifactName(t: RoomViewOptions['presentation']['translate'], room: RoomView, message: RoomMessage): string {
+    const heading = message.text.match(/^\s{0,3}#{1,6}\s+([^\r\n]+)/m)?.[1]?.trim();
+    if (heading) return heading.replace(/[*_`[\]]/g, '').slice(0, 48).trim() || t('room.adoptedTitle');
+    const member = room.settings.members.find(item => item.alias.toLowerCase() === message.speaker.toLowerCase());
+    const speaker = message.speaker === 'user' ? t('room.user') : (member?.displayName ?? message.speaker);
+    return t('room.adoptedFrom', {speaker}).slice(0, 48);
 }
 
 const failureLabels = new Map([

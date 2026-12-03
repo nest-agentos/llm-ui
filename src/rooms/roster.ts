@@ -1,11 +1,14 @@
 import {resolveRoomAvatar, type RoomPresentation} from './host';
-import type {RoomMember, RoomSpeakingMode, RoomView} from './models';
+import type {RoomMember, RoomProgress, RoomSpeakingMode, RoomView} from './models';
 import {element} from './controls';
+
+type TurnState = 'idle' | 'speaking' | 'synthesizing' | 'done' | 'queued' | 'synthesizer';
 
 export class RoomRoster {
     readonly element = element('section');
     private readonly count = element('span');
     private readonly mode = element('span');
+    private readonly progress = element('div');
     private readonly list = element('div');
     private readonly rulesBox = element('details');
     private readonly rulesText = element('p');
@@ -23,26 +26,54 @@ export class RoomRoster {
         heading.append(this.count);
         this.mode.className = 'room__mode-chip';
         head.append(heading, this.mode);
+        this.progress.className = 'room__progress';
+        this.progress.hidden = true;
         this.list.className = 'room__roster-list';
         this.rulesBox.className = 'room__rules';
         this.rulesBox.append(element('summary', this.t('room.rules')), this.rulesText);
         this.rulesBox.hidden = true;
-        this.element.append(head, this.list, this.rulesBox);
+        this.element.append(head, this.progress, this.list, this.rulesBox);
     }
     update(room: RoomView): void {
         const members = room.settings.members;
         const mode: RoomSpeakingMode = room.settings.speakingMode ?? 'handoff';
-        const active = room.reason === 'running' || room.reason === 'stopping'
-            ? room.speaker?.toLowerCase() : undefined;
+        const running = room.reason === 'running' || room.reason === 'stopping';
+        const active = running ? room.speaker?.toLowerCase() : undefined;
+        const track = running ? room.progress : undefined;
         this.count.textContent = String(members.length + 1);
         this.mode.textContent = this.t(`room.speakingMode.${mode}`);
+        this.renderProgress(room, track, running);
         this.list.replaceChildren(
             this.humanRow(),
-            ...members.map((member, index) => this.memberRow(member, index, active === member.alias.toLowerCase())),
+            ...members.map((member, index) => this.memberRow(member, index, turnStateOf(member.alias, active, track))),
         );
         const rules = room.settings.rules.trim();
         this.rulesBox.hidden = !rules;
         if (rules) this.rulesText.textContent = rules;
+    }
+    private renderProgress(room: RoomView, track: RoomProgress | undefined, running: boolean): void {
+        if (!running) {
+            this.progress.hidden = true;
+            this.progress.replaceChildren();
+            return;
+        }
+        const turn = Math.min(room.turns + 1, room.settings.maxTurns);
+        const label = element('span', this.t('room.turnProgress', {current: String(turn), max: String(room.settings.maxTurns)}));
+        label.className = 'room__progress-label';
+        const parts: HTMLElement[] = [label];
+        if (track) {
+            const summary: string[] = [];
+            if (track.visited.length) summary.push(this.t('room.progressDone', {count: String(track.visited.length)}));
+            if (track.queued.length) summary.push(this.t('room.progressQueued', {count: String(track.queued.length)}));
+            if (track.synthesizer && !track.synthesizing) summary.push(this.t('room.progressSynth', {speaker: track.synthesizer}));
+            if (summary.length) {
+                const detail = element('span', summary.join(' · '));
+                detail.className = 'room__progress-detail';
+                parts.push(detail);
+            }
+        }
+        this.progress.hidden = false;
+        this.progress.replaceChildren(...parts);
     }
     private humanRow(): HTMLElement {
         const row = element('div');
@@ -62,13 +93,15 @@ export class RoomRoster {
         row.append(avatar, info);
         return row;
     }
-    private memberRow(member: RoomMember, index: number, speaking: boolean): HTMLButtonElement {
+    private memberRow(member: RoomMember, index: number, turnState: TurnState): HTMLButtonElement {
+        const speaking = turnState === 'speaking' || turnState === 'synthesizing';
         const row = element('button');
         row.type = 'button';
         row.className = 'room__participant';
         row.dataset.kind = member.target.kind;
         row.dataset.alias = member.alias;
         row.dataset.speaking = String(speaking);
+        row.dataset.turnState = turnState;
         row.title = `${this.t('room.mentionHint')} @${member.alias}`;
         row.onclick = () => this.onMention(member.alias);
         const meta = resolveRoomAvatar(this.host.avatars, member.avatar, index);
@@ -78,11 +111,11 @@ export class RoomRoster {
         avatar.setAttribute('aria-hidden', 'true');
         const info = element('span');
         info.className = 'room__participant-info';
-        info.append(this.nameLine(member, speaking), this.metaLine(member));
+        info.append(this.nameLine(member, turnState), this.metaLine(member));
         row.append(avatar, info);
         return row;
     }
-    private nameLine(member: RoomMember, speaking: boolean): HTMLElement {
+    private nameLine(member: RoomMember, turnState: TurnState): HTMLElement {
         const line = element('span');
         line.className = 'room__participant-name';
         line.append(element('span', member.displayName ?? member.alias));
@@ -91,9 +124,10 @@ export class RoomRoster {
             badge.className = 'room__role-badge';
             line.append(badge);
         }
-        if (speaking) {
-            const badge = element('span', this.t('room.speaking'));
-            badge.className = 'room__speaking-badge';
+        if (turnState !== 'idle') {
+            const badge = element('span', this.t(turnBadgeKey(turnState)));
+            badge.className = turnState === 'speaking' || turnState === 'synthesizing'
+                ? 'room__speaking-badge' : 'room__turn-badge';
             line.append(badge);
         }
         return line;
@@ -110,4 +144,22 @@ export class RoomRoster {
         if (member.modelId) return member.modelId;
         return this.t(`room.tier.${member.tier ?? 'standard'}`);
     }
+}
+
+function turnStateOf(alias: string, active: string | undefined, progress: RoomProgress | undefined): TurnState {
+    const id = alias.toLowerCase();
+    if (active === id) return progress?.synthesizing ? 'synthesizing' : 'speaking';
+    if (!progress) return 'idle';
+    if (progress.visited.some(item => item.toLowerCase() === id)) return 'done';
+    if (progress.queued.some(item => item.toLowerCase() === id)) return 'queued';
+    if (progress.synthesizer?.toLowerCase() === id) return 'synthesizer';
+    return 'idle';
+}
+
+function turnBadgeKey(state: Exclude<TurnState, 'idle'>): string {
+    if (state === 'synthesizing') return 'room.turnState.synthesizing';
+    if (state === 'speaking') return 'room.speaking';
+    if (state === 'done') return 'room.turnState.done';
+    if (state === 'queued') return 'room.turnState.queued';
+    return 'room.turnState.synthesizer';
 }

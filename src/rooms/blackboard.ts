@@ -148,14 +148,18 @@ export class Blackboard {
         this.syncEmpty();
         if (close) this.dispose(close());
     }
-    private edit(item?: RoomArtifact): void {
+    draft(name: string, content: string): void {
+        this.edit({name, content, author: 'user'}, false);
+        this.editor.scrollIntoView?.({block: 'nearest'});
+    }
+    private edit(item?: RoomArtifact, lockName = !!item): void {
         this.cancelDraft();
         const revision = this.revision, form = element('form'), body = element('div');
         const name = input(item?.name), content = textarea(item?.content);
         const label = this.t('room.artifactContent');
         body.setAttribute('role', 'group'); body.setAttribute('aria-label', label);
         content.setAttribute('aria-label', label); body.append(content);
-        form.className = 'room__form'; name.required = true; name.readOnly = !!item;
+        form.className = 'room__form'; name.required = true; name.readOnly = lockName;
         const submit = element('button', this.t('room.save'));
         form.append(field(this.t('room.artifactName'), name), body, submit,
             button(this.t('room.cancel'), () => this.cancelDraft()));
@@ -166,7 +170,7 @@ export class Blackboard {
         name.focus(); submit.disabled = true;
         void mount.start().then(editor => {
             if (this.closeDraft !== mount.release) return;
-            if (item && form.ownerDocument.activeElement === name) {
+            if (lockName && form.ownerDocument.activeElement === name) {
                 if (editor) editor.focus(); else content.focus();
             }
             submit.disabled = false;

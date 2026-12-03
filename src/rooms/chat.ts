@@ -1,7 +1,7 @@
 import {resolveRoomAvatar, type RoomPresentation} from './host';
 import {ChatProjection} from './projection';
 import {createChatView, createOperationLedger, type ChatMessage, type ChatView, type ConversationActions,
-    type ConversationSnapshot, type ResourceCandidate} from '../index';
+    type ConversationSnapshot, type MessageAction, type ResourceCandidate} from '../index';
 import type {RoomMessage, RoomReferencePreview, RoomView} from './models';
 import {element, errorText} from './controls';
 import {RoomReferencePicker} from './reference-preview';
@@ -14,6 +14,7 @@ export class RoomChat {
     private disposed = false;
     private visible = true;
     private references?: RoomReferencePicker;
+    private latest?: RoomView;
     constructor(private readonly host: RoomPresentation, roomId: string, refresh: () => Promise<void>, private readonly report: (error: unknown) => void) {
         this.source = new ChatProjection('room:' + roomId, report, refresh);
     }
@@ -23,6 +24,8 @@ export class RoomChat {
         read(operationId: string): Promise<RoomView>;
         mentions(query: string): Promise<readonly ResourceCandidate[]>;
         preview(text: string): Promise<RoomReferencePreview>;
+        fork?(messageId: string): void;
+        adopt?(message: RoomMessage): void;
     }): Promise<void> {
         const t = this.host.translate;
         const references = this.references = new RoomReferencePicker(t, actions.preview, this.report);
@@ -34,6 +37,31 @@ export class RoomChat {
                 return result.operationAccepted ? {operationId, status: 'accepted'} : {operationId, status: 'unknown', message: t('room.receiptUnknown')};
             },
         };
+        const messageActions = actions.fork || actions.adopt
+            ? ({message}: {message: ChatMessage}): readonly MessageAction[] => {
+                const room = this.latest;
+                const raw = room?.messages.find(item => item.id === message.id);
+                if (!raw) return [];
+                const items: MessageAction[] = [];
+                if (actions.adopt && raw.text.trim()) {
+                    items.push({
+                        id: 'room-adopt',
+                        label: t('room.adoptToBlackboard'),
+                        run: () => actions.adopt!(raw),
+                    });
+                }
+                if (actions.fork) {
+                    const disabled = !!room?.activeOperationId || room?.reason === 'unverified';
+                    items.push({
+                        id: 'room-fork',
+                        label: t('room.branch.forkHere'),
+                        disabled,
+                        run: () => actions.fork!(raw.id),
+                    });
+                }
+                return items;
+            }
+            : undefined;
         const view = await createChatView(container, {source: this.source, actions: dispatch, operations: createOperationLedger(),
             showDictation: this.host.showDictation, presentButton: this.host.presentButton, onDictationDiagnostic: this.host.onDictationDiagnostic,
             locale: this.host.locale, translate: key => key === 'inputPlaceholder' ? t('room.message') : key === 'cancel' ? t('room.pause') : undefined,
@@ -42,6 +70,7 @@ export class RoomChat {
                 if (signal.aborted) return [];
                 return [...candidates];
             },
+            messageActions,
             mountComposerStart: (host, context) => references.toolbar(host, context),
             onError: this.report, renderers: {[speakerPart]: (host, part) => {
                 const payload = typeof part.data === 'object' && part.data ? part.data as {label?: string; avatar?: string} : {label: String(part.data)};
@@ -62,6 +91,7 @@ export class RoomChat {
         else {this.view = view; view.setActive(this.visible);}
     }
     update(room: RoomView): void {
+        this.latest = room;
         this.source.publish(projectRoom(this.host, room));
     }
     mention(alias: string): void {
