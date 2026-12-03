@@ -38,7 +38,8 @@ export class RoomRoster {
         const members = room.settings.members;
         const mode: RoomSpeakingMode = room.settings.speakingMode ?? 'handoff';
         const running = room.reason === 'running' || room.reason === 'stopping';
-        const active = running ? room.speaker?.toLowerCase() : undefined;
+        const speakers = room.activeSpeakers?.length ? room.activeSpeakers : room.speaker ? [room.speaker] : [];
+        const active = new Set(running ? speakers.map(alias => alias.toLowerCase()) : []);
         const track = running ? room.progress : undefined;
         this.count.textContent = String(members.length + 1);
         this.mode.textContent = this.t(`room.speakingMode.${mode}`);
@@ -146,9 +147,9 @@ export class RoomRoster {
     }
 }
 
-function turnStateOf(alias: string, active: string | undefined, progress: RoomProgress | undefined): TurnState {
+function turnStateOf(alias: string, active: Set<string>, progress: RoomProgress | undefined): TurnState {
     const id = alias.toLowerCase();
-    if (active === id) return progress?.synthesizing ? 'synthesizing' : 'speaking';
+    if (active.has(id)) return progress?.synthesizing ? 'synthesizing' : 'speaking';
     if (!progress) return 'idle';
     if (progress.visited.some(item => item.toLowerCase() === id)) return 'done';
     if (progress.queued.some(item => item.toLowerCase() === id)) return 'queued';

@@ -75,6 +75,7 @@ export interface RoomView {
     turns: number;
     reason: RoomReason;
     speaker?: string;
+    activeSpeakers?: string[];
     errorCode?: string;
     activeOperationId?: string;
     operationAccepted?: boolean;

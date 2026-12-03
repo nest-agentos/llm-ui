@@ -243,7 +243,8 @@ export class RoomPage {
         const previous = this.state;
         if (previous && (previous.revision > room.revision
             || previous.revision === room.revision && previous.reason === room.reason
-                && previous.speaker === room.speaker && previous.activeBranchId === room.activeBranchId)) return;
+                && previous.speaker === room.speaker && sameSpeakers(previous.activeSpeakers, room.activeSpeakers)
+                && previous.activeBranchId === room.activeBranchId)) return;
         this.state = room;
         if (!previous) this.buildConversation();
         if (previous?.settings.title !== room.settings.title) this.options.changed(room);
@@ -298,11 +299,13 @@ export class RoomPage {
         this.status.dataset.reason = room.reason;
         const key = room.reason === 'unverified' && !room.nativeSession ? 'room.state.noReceipt'
             : room.reason === 'target-unavailable' && room.errorCode === 'ROOM_MODEL_UNAVAILABLE' ? 'room.error.ROOM_MODEL_UNAVAILABLE'
+            : room.reason === 'running' && (room.activeSpeakers?.length ?? 0) > 1 ? 'room.state.runningMultiple'
             : (room.reason === 'failed' && failureLabels.get(room.errorCode ?? '')) || `room.state.${room.reason}`;
         const dot = element('span');
         dot.className = 'room__status-dot';
         dot.setAttribute('aria-hidden', 'true');
-        const label = element('span', t(key, {speaker: room.speaker ?? ''}));
+        const speakers = room.activeSpeakers?.map(alias => `@${alias}`).join(', ') ?? '';
+        const label = element('span', t(key, {speaker: room.speaker ?? '', speakers}));
         label.className = 'room__status-text';
         label.setAttribute('role', 'status');
         this.status.replaceChildren(dot, label);
@@ -363,6 +366,11 @@ export class RoomPage {
         await Promise.all([this.chat?.destroy(), this.blackboard.destroy()]);
         await this.chatMount?.catch(() => {});
     }
+}
+
+function sameSpeakers(left?: string[], right?: string[]): boolean {
+    return left === right || (!!left && !!right && left.length === right.length
+        && left.every((speaker, index) => speaker === right[index]));
 }
 
 function suggestArtifactName(t: RoomViewOptions['presentation']['translate'], room: RoomView, message: RoomMessage): string {
