@@ -13,7 +13,7 @@ export interface RoomViewOptions {
     presentation: RoomPresentation;
     roomId?: string;
     targets(): Promise<import('./models').RoomTarget[]>;
-    read(operationId: string, roomId?: string): Promise<RoomView>;
+    read(operationId: string, roomId?: string, branchId?: string): Promise<RoomView>;
     change(action: RoomAction, operationId: string, roomId: string): Promise<RoomView>;
     mentions(query: string): Promise<readonly ResourceCandidate[]>;
     preview(text: string): Promise<RoomReferencePreview>;
@@ -57,8 +57,10 @@ export class RoomPage {
             onSwitch: branchId => this.apply({kind: 'branch.switch', revision: this.state?.revision ?? 0, branchId}),
             onRename: (branchId, name) => this.apply({kind: 'branch.rename', revision: this.state?.revision ?? 0, branchId, name}),
             onDelete: branchId => this.apply({kind: 'branch.delete', revision: this.state?.revision ?? 0, branchId}),
+            onCompare: branchId => this.readBranch(branchId),
         });
-        this.roster = new RoomRoster(options.presentation, alias => this.chat?.mention(alias));
+        this.roster = new RoomRoster(options.presentation, alias => this.chat?.mention(alias),
+            alias => {void this.apply({kind: 'continue', speaker: alias});});
         this.blackboard = new Blackboard(options.presentation, (revision, name, content, operationId) =>
             this.apply({kind: 'artifact', revision, name, content}, operationId), error => this.error(error));
         this.configure = button(t('room.settings'), () => {void this.edit();});
@@ -87,7 +89,7 @@ export class RoomPage {
         clearTimeout(this.timer);
         const visible = this.visible && !this.disposed && !document.hidden && !this.root.closest('[hidden]');
         this.chat?.setVisible(visible);
-        if (!visible) return;
+        if (!visible || !this.state || !['running', 'stopping'].includes(this.state.reason)) return;
         this.timer = setTimeout(this.tick, 3000);
     };
     private tick = async (): Promise<void> => {
@@ -230,6 +232,10 @@ export class RoomPage {
         try {await this.commit(change, operationId); return true;}
         catch (error) {this.error(error); return false;}
     }
+    private async readBranch(branchId: string): Promise<RoomView | undefined> {
+        try {return await this.options.read(randomUUID(), undefined, branchId);}
+        catch (error) {this.error(error); return undefined;}
+    }
     private async commit(change: RoomAction, operationId = randomUUID()): Promise<RoomView> {
         if (this.disposed) throw new Error('Room view is closed');
         ++this.pending;
@@ -244,7 +250,10 @@ export class RoomPage {
         if (previous && (previous.revision > room.revision
             || previous.revision === room.revision && previous.reason === room.reason
                 && previous.speaker === room.speaker && sameSpeakers(previous.activeSpeakers, room.activeSpeakers)
-                && previous.activeBranchId === room.activeBranchId)) return;
+                && previous.activeBranchId === room.activeBranchId)) {
+            this.observe();
+            return;
+        }
         this.state = room;
         if (!previous) this.buildConversation();
         if (previous?.settings.title !== room.settings.title) this.options.changed(room);

@@ -73,7 +73,9 @@ export class RoomChat {
             messageActions,
             mountComposerStart: (host, context) => references.toolbar(host, context),
             onError: this.report, renderers: {[speakerPart]: (host, part) => {
-                const payload = typeof part.data === 'object' && part.data ? part.data as {label?: string; avatar?: string} : {label: String(part.data)};
+                const payload = typeof part.data === 'object' && part.data
+                    ? part.data as {label?: string; avatar?: string; durationMs?: number; tokens?: number}
+                    : {label: String(part.data)};
                 const wrap = element('span');
                 wrap.className = 'room__speaker';
                 if (payload.avatar) {
@@ -84,6 +86,12 @@ export class RoomChat {
                     wrap.append(icon);
                 }
                 wrap.append(element('strong', payload.label ?? ''));
+                const metrics = turnMetrics(payload.durationMs, payload.tokens);
+                if (metrics) {
+                    const tag = element('span', metrics);
+                    tag.className = 'room__message-metrics';
+                    wrap.append(tag);
+                }
                 host.append(wrap);
                 return {destroy: () => wrap.remove()};
             }}});
@@ -153,8 +161,22 @@ function projectMessage(message: RoomMessage, speakers: Map<string, {avatar: str
     const speaker = speakers.get(message.speaker.toLowerCase());
     const label = speaker?.name ? `${speaker.name} (@${message.speaker})` : '@' + message.speaker;
     return {id: message.id, revision: 0, role: human ? 'user' : 'assistant', state: 'complete',
+        ...(message.createdAt !== undefined ? {timestamp: message.createdAt} : {}),
         ...(human ? {acceptance: 'confirmed', submissionId: message.id} : {}),
         parts: [...(human ? [] : [{kind: 'extension' as const, id: 'speaker', type: speakerPart,
-            data: {label, ...(speaker?.avatar ? {avatar: speaker.avatar} : {})}}]),
+            data: {label, ...(speaker?.avatar ? {avatar: speaker.avatar} : {}),
+                ...(message.durationMs !== undefined ? {durationMs: message.durationMs} : {}),
+                ...(message.tokens !== undefined ? {tokens: message.tokens} : {})}}]),
             {kind: 'markdown', id: 'text', text: message.text}]};
+}
+
+function turnMetrics(durationMs?: number, tokens?: number): string {
+    const parts: string[] = [];
+    if (durationMs !== undefined) {
+        const seconds = durationMs / 1000;
+        parts.push(durationMs < 1000 ? `${Math.round(durationMs)}ms`
+            : `${seconds.toFixed(seconds < 10 ? 1 : 0).replace(/\.0$/, '')}s`);
+    }
+    if (tokens !== undefined) parts.push(`${tokens} tok`);
+    return parts.join(' · ');
 }

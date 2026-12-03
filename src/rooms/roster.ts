@@ -16,6 +16,7 @@ export class RoomRoster {
     constructor(
         private readonly host: RoomPresentation,
         private readonly onMention: (alias: string) => void,
+        private readonly onContinue: (alias: string) => void,
     ) {
         this.t = host.translate;
         this.element.className = 'room__roster';
@@ -41,12 +42,16 @@ export class RoomRoster {
         const speakers = room.activeSpeakers?.length ? room.activeSpeakers : room.speaker ? [room.speaker] : [];
         const active = new Set(running ? speakers.map(alias => alias.toLowerCase()) : []);
         const track = running ? room.progress : undefined;
+        const canContinue = !room.activeOperationId && room.messages.length > 0
+            && room.reason !== 'unverified' && room.reason !== 'budget';
         this.count.textContent = String(members.length + 1);
         this.mode.textContent = this.t(`room.speakingMode.${mode}`);
         this.renderProgress(room, track, running);
         this.list.replaceChildren(
             this.humanRow(),
-            ...members.map((member, index) => this.memberRow(member, index, turnStateOf(member.alias, active, track))),
+            ...members.map((member, index) => this.memberRow(
+                member, index, turnStateOf(member.alias, active, track), canContinue,
+            )),
         );
         const rules = room.settings.rules.trim();
         this.rulesBox.hidden = !rules;
@@ -94,8 +99,10 @@ export class RoomRoster {
         row.append(avatar, info);
         return row;
     }
-    private memberRow(member: RoomMember, index: number, turnState: TurnState): HTMLButtonElement {
+    private memberRow(member: RoomMember, index: number, turnState: TurnState, canContinue: boolean): HTMLElement {
         const speaking = turnState === 'speaking' || turnState === 'synthesizing';
+        const wrap = element('div');
+        wrap.className = 'room__participant-wrap';
         const row = element('button');
         row.type = 'button';
         row.className = 'room__participant';
@@ -114,7 +121,20 @@ export class RoomRoster {
         info.className = 'room__participant-info';
         info.append(this.nameLine(member, turnState), this.metaLine(member));
         row.append(avatar, info);
-        return row;
+        wrap.append(row);
+        if (canContinue) wrap.append(this.continueButton(member.alias));
+        return wrap;
+    }
+    private continueButton(alias: string): HTMLButtonElement {
+        const action = element('button', this.t('room.continueAs'));
+        action.type = 'button';
+        action.className = 'room__continue-as';
+        action.setAttribute('aria-label', `${this.t('room.continueAs')} @${alias}`);
+        action.onclick = event => {
+            event.stopPropagation();
+            this.onContinue(alias);
+        };
+        return action;
     }
     private nameLine(member: RoomMember, turnState: TurnState): HTMLElement {
         const line = element('span');

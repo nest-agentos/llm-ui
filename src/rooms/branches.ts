@@ -1,5 +1,5 @@
 import type {RoomPresentation} from './host';
-import type {RoomBranchSummary, RoomView} from './models';
+import type {RoomArtifact, RoomBranchSummary, RoomView} from './models';
 import {button, element, input} from './controls';
 
 const branchSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.75"/><circle cx="11.5" cy="5.5" r="1.75"/><circle cx="4.5" cy="12.5" r="1.75"/><path d="M4.5 5.25v5.5M11.5 7.25c0 2.5-7 1.5-7 3.5"/></svg>';
@@ -9,6 +9,7 @@ export interface RoomBranchCallbacks {
     onSwitch(branchId: string): Promise<boolean>;
     onRename(branchId: string, name: string): Promise<boolean>;
     onDelete(branchId: string): Promise<boolean>;
+    onCompare(branchId: string): Promise<RoomView | undefined>;
 }
 
 export class RoomBranchBar {
@@ -24,6 +25,7 @@ export class RoomBranchBar {
     private busy = false;
     private renamingId?: string;
     private room?: RoomView;
+    private comparison?: HTMLDialogElement;
     constructor(host: RoomPresentation, private readonly callbacks: RoomBranchCallbacks) {
         this.t = host.translate;
         this.element.className = 'room__branches';
@@ -64,6 +66,7 @@ export class RoomBranchBar {
     destroy(): void {
         document.removeEventListener('pointerdown', this.onOutside);
         document.removeEventListener('keydown', this.onKeydown);
+        this.comparison?.remove();
     }
     private toggle(): void {
         if (this.busy || !this.room) return;
@@ -142,12 +145,34 @@ export class RoomBranchBar {
             if (this.room) this.renderMenu(this.room, this.branchesOf(this.room), this.room.activeBranchId ?? 'main');
         });
         tools.append(rename);
+        if (!active && canDelete) {
+            const compare = button(this.t('room.branch.compare'), () => {void this.compare(branch);});
+            tools.prepend(compare);
+        }
         if (canDelete) {
             const remove = button(this.t('room.branch.delete'), () => {void this.run(() => this.callbacks.onDelete(branch.id));});
             tools.append(remove);
         }
         row.append(select, tools);
         return row;
+    }
+    private async compare(branch: RoomBranchSummary): Promise<void> {
+        const current = this.room;
+        if (!current) return;
+        const target = await this.callbacks.onCompare(branch.id);
+        if (!target) return;
+        this.close();
+        this.comparison?.remove();
+        const dialog = branchDiffDialog(this.t, current, target, branch);
+        this.comparison = dialog;
+        this.element.append(dialog);
+        dialog.addEventListener('close', () => {
+            if (this.comparison === dialog) this.comparison = undefined;
+            dialog.remove();
+        }, {once: true});
+        if (typeof dialog.showModal === 'function') {
+            try {dialog.showModal();} catch {dialog.setAttribute('open', '');}
+        } else dialog.setAttribute('open', '');
     }
     private renameForm(branch: RoomBranchSummary): HTMLFormElement {
         const form = element('form');
@@ -176,4 +201,76 @@ export class RoomBranchBar {
         const ok = await work();
         if (ok) this.close();
     }
+}
+
+type DiffStatus = 'added' | 'removed' | 'changed' | 'unchanged';
+interface ArtifactDiff {status: DiffStatus; name: string; current?: RoomArtifact; target?: RoomArtifact}
+
+function branchDiffDialog(t: RoomPresentation['translate'], current: RoomView, target: RoomView,
+    branch: RoomBranchSummary): HTMLDialogElement {
+    const dialog = element('dialog');
+    dialog.className = 'room-branch-diff';
+    dialog.setAttribute('aria-label', t('room.branch.compareTitle'));
+    const header = element('header');
+    header.className = 'room-branch-diff__header';
+    header.append(element('h2', t('room.branch.compareTitle')),
+        element('p', `${branchName(current)} → ${branch.name}`));
+    const body = element('div');
+    body.className = 'room-branch-diff__body';
+    const diffs = compareArtifacts(current.artifacts, target.artifacts);
+    body.append(...(['added', 'changed', 'removed', 'unchanged'] as const)
+        .map(status => diffGroup(t, status, diffs.filter(item => item.status === status))));
+    const actions = element('footer');
+    actions.className = 'room-branch-diff__actions';
+    actions.append(button(t('room.cancel'), () => dialog.close()));
+    dialog.append(header, body, actions);
+    return dialog;
+}
+
+function branchName(room: RoomView): string {
+    return room.branches?.find(branch => branch.id === room.activeBranchId)?.name ?? room.activeBranchId ?? 'main';
+}
+
+function compareArtifacts(current: RoomArtifact[], target: RoomArtifact[]): ArtifactDiff[] {
+    const currentByName = new Map(current.map(item => [item.name, item]));
+    const targetByName = new Map(target.map(item => [item.name, item]));
+    const names = [...new Set([...currentByName.keys(), ...targetByName.keys()])].sort((a, b) => a.localeCompare(b));
+    return names.map(name => {
+        const before = currentByName.get(name), after = targetByName.get(name);
+        const status: DiffStatus = !before ? 'added' : !after ? 'removed'
+            : before.content !== after.content || before.author !== after.author ? 'changed' : 'unchanged';
+        return {status, name, current: before, target: after};
+    });
+}
+
+function diffGroup(t: RoomPresentation['translate'], status: DiffStatus, items: ArtifactDiff[]): HTMLElement {
+    const section = element('section');
+    section.className = 'room-branch-diff__group';
+    section.dataset.status = status;
+    const heading = element('h3', `${t(`room.branch.diff.${status}`)} · ${items.length}`);
+    heading.className = 'room-branch-diff__group-title';
+    const list = element('div');
+    list.className = 'room-branch-diff__list';
+    list.append(...items.map(item => diffArtifact(t, item)));
+    section.append(heading, list);
+    return section;
+}
+
+function diffArtifact(t: RoomPresentation['translate'], item: ArtifactDiff): HTMLElement {
+    const article = element('article');
+    article.className = 'room-branch-diff__artifact';
+    article.append(element('h4', item.name));
+    const panels = element('div');
+    panels.className = 'room-branch-diff__panels';
+    if (item.current) panels.append(diffPanel(t('room.branch.diff.current'), item.current));
+    if (item.target) panels.append(diffPanel(t('room.branch.diff.target'), item.target));
+    article.append(panels);
+    return article;
+}
+
+function diffPanel(label: string, artifact: RoomArtifact): HTMLElement {
+    const panel = element('section');
+    panel.className = 'room-branch-diff__panel';
+    panel.append(element('strong', label), element('pre', artifact.content));
+    return panel;
 }
