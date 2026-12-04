@@ -1072,17 +1072,19 @@ it('dismisses more on outside pointer or Escape while keeping its portaled child
 
 it('keeps an accessible occupancy meter beside attach and preserves unknown values without claiming zero usage', async () => {
     const host = fixture({upload: vi.fn()}), view = await host.open(); view.setText('Keep draft');
-    const indicators = (progress: number | null) => [{id: 'context', label: 'Context', value: '100 / 200', progress}, {id: 'budget', label: 'Cost estimate', value: '≈ $1.00'}];
+    const indicators = (progress: number | null) => [{id: 'context', label: 'Context', value: '100 / 200', compactValue: progress === null ? undefined : `${Math.round(progress * 100)}%`, progress}, {id: 'budget', label: 'Cost estimate', value: '≈ $1.00'}];
     host.publish({composerIndicators: indicators(.5)});
     const actions = host.host.querySelector('.llm-chat__composer-actions')!;
     const disclosure = actions.querySelector<HTMLDetailsElement>('.llm-chat__input-status')!;
     expect(actions.querySelector('[data-chat-action=attach]')!.nextElementSibling).toBe(disclosure);
     expect(disclosure.querySelector('[role=meter]')!.getAttribute('aria-valuenow')).toBe('50');
+    expect(disclosure.querySelector('.llm-chat__input-meter-value')?.textContent).toBe('50%');
     expect(disclosure.querySelectorAll('[data-filled=true]')).toHaveLength(4);
     host.publish({composerIndicators: indicators(.000005)});
     expect(disclosure.querySelector('[role=meter]')!.getAttribute('aria-valuenow')).toBe('0.0005');
     disclosure.open = true; host.publish({composerIndicators: indicators(null)});
     expect(disclosure.open).toBe(true); expect(disclosure.querySelector('[role=meter]')).toBeNull();
+    expect(disclosure.querySelector('.llm-chat__input-meter-value')).toBeNull();
     expect(disclosure.querySelector('[data-unknown=true]')).not.toBeNull();
     host.host.querySelector('textarea')!.dispatchEvent(new Event('pointerdown', {bubbles: true}));
     expect(disclosure.open).toBe(false); expect(view.getDraft().text).toBe('Keep draft');

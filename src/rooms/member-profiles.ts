@@ -99,7 +99,7 @@ export function createProfileLibrary(
     });
     manageBtn.className = 'room__pill';
     manageBtn.setAttribute('aria-expanded', 'false');
-    bar.append(element('span', t('room.profiles.title')), groupSelect, manageBtn);
+    bar.append(groupSelect, manageBtn);
     root.append(bar, chips, panel);
 
     const renderChips = () => {

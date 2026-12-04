@@ -131,7 +131,43 @@ function createAvatarControl(host: RoomPresentation, initialId: string | undefin
         picker.append(choice);
     }
     apply();
-    return {trigger, picker, value: () => current.id};
+    return {trigger, picker, value: () => current.id, resolved: () => current};
+}
+
+interface SummaryNodes {
+    element: HTMLElement;
+    avatar: HTMLElement;
+    name: HTMLElement;
+    alias: HTMLElement;
+    role: HTMLElement;
+    first: HTMLElement;
+    meta: HTMLElement;
+}
+
+function buildSummary(): SummaryNodes {
+    const summary = element('summary');
+    summary.className = 'room__member-summary';
+    const avatar = element('span');
+    avatar.className = 'room__member-summary-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    const main = element('div');
+    main.className = 'room__member-summary-main';
+    const top = element('div');
+    top.className = 'room__member-summary-top';
+    const name = element('span');
+    name.className = 'room__member-summary-name';
+    const alias = element('span');
+    alias.className = 'room__member-summary-alias';
+    const role = element('span');
+    role.className = 'room__role-badge';
+    const first = element('span');
+    first.className = 'room__role-badge';
+    top.append(name, alias, role, first);
+    const meta = element('div');
+    meta.className = 'room__member-summary-meta';
+    main.append(top, meta);
+    summary.append(avatar, main);
+    return {element: summary, avatar, name, alias, role, first, meta};
 }
 
 export function createMemberRow(
@@ -141,7 +177,8 @@ export function createMemberRow(
     const t = host.translate;
     const row = element('details');
     row.className = 'room__member';
-    const summary = element('summary'), contents = element('div');
+    const summary = buildSummary();
+    const contents = element('div');
     contents.className = 'room__member-body';
     const initialAvatar = resolveRoomAvatar(host.avatars, member?.avatar, defaultIndex);
     let autoAlias = !member?.alias;
@@ -166,15 +203,19 @@ export function createMemberRow(
     const down = button(t('room.moveDown'), () => callbacks.onMove(1));
     const dup = button(t('room.duplicateMember'), callbacks.onDuplicate);
     const remove = button(t('room.removeMember'), callbacks.onRemove);
+    remove.className = 'room__btn-danger';
     const tools = element('div');
     tools.className = 'room__member-tools';
     if (!options?.compactTools) {
-        if (callbacks.onSaveProfile) tools.append(button(t('room.saveProfile'), callbacks.onSaveProfile));
-        tools.append(up, down, dup, remove);
+        const primaryTools = element('div');
+        primaryTools.className = 'room__member-tools-group';
+        primaryTools.append(up, down, dup);
+        if (callbacks.onSaveProfile) primaryTools.append(button(t('room.saveProfile'), callbacks.onSaveProfile));
+        tools.append(primaryTools, remove);
     }
     const head = element('div');
     head.className = 'room__member-head';
-    head.append(titleWrap, tools);
+    head.append(titleWrap);
 
     const aliasError = element('p');
     aliasError.className = 'room__error';
@@ -214,6 +255,7 @@ export function createMemberRow(
     hint.className = 'room__hint';
 
     let currentModels: RoomTargetModel[] = [];
+    let isFirstSpeaker = false;
     const selectedTarget = () => targets.find(item => targetValue(item) === target.value);
     const tierModel = (chosen = selectedTarget()) => chosen?.tierModelIds?.[tier.value as RoomMemberTier] ?? chosen?.defaultModelId;
 
@@ -250,20 +292,35 @@ export function createMemberRow(
     runtimeRow.className = 'room__member-grid';
     runtimeRow.append(field(t('room.target'), target), modelField, effortField, tierField);
     contents.append(head, avatar.picker, identityRow, aliasError, runtimeRow, field(t('room.prompt'), instructions), hint);
-    row.append(summary, contents);
+    if (!options?.compactTools) contents.append(tools);
+    row.append(summary.element, contents);
+
     const hasModel = () => {
         const chosen = selectedTarget();
         return !model.value || chosen?.kind !== 'connection' || !chosen.models || currentModels.some(item => item.id === model.value);
     };
     row.open = !options?.collapsed || !selectedTarget() || !hasModel();
+
     const syncSummary = () => {
         const chosen = selectedTarget();
+        const resolved = avatar.resolved();
+        const modelValid = hasModel();
         const modelId = model.value || tierModel(chosen);
-        const modelName = hasModel() ? currentModels.find(item => item.id === modelId)?.label ?? modelId
+        const modelName = modelValid ? currentModels.find(item => item.id === modelId)?.label ?? modelId
             : t('room.modelMissing', {model: modelId ?? ''});
+        const display = displayName.value.trim();
         const mention = alias.value.trim() ? '@' + alias.value.trim() : t('room.alias');
-        summary.textContent = [displayName.value.trim(), mention, role.value === 'moderator' ? t('room.role.moderator') : undefined,
-            chosen?.name ?? t('room.selectTarget'), modelName].filter(Boolean).join(' · ');
+        summary.avatar.textContent = resolved.icon;
+        summary.avatar.style.setProperty('--room-avatar-color', resolved.color);
+        summary.name.textContent = display || mention;
+        summary.alias.textContent = display ? mention : '';
+        summary.alias.hidden = !display;
+        summary.role.textContent = t('room.role.moderator');
+        summary.role.hidden = role.value !== 'moderator';
+        summary.first.textContent = t('room.firstSpeaker');
+        summary.first.hidden = !isFirstSpeaker;
+        summary.meta.textContent = [chosen?.name ?? t('room.selectTarget'), modelName].filter(Boolean).join(' · ');
+        summary.meta.dataset.invalid = String(!chosen || !modelValid);
     };
     syncSummary();
 
@@ -289,6 +346,7 @@ export function createMemberRow(
             };
         },
         setOrder: (index, total, isFirst) => {
+            isFirstSpeaker = isFirst;
             badge.textContent = isFirst ? `#${index + 1} · ${t('room.firstSpeaker')}` : `#${index + 1}`;
             up.disabled = index === 0;
             down.disabled = index === total - 1;

@@ -149,11 +149,34 @@ function projectRoom(host: RoomPresentation, room: RoomView): Omit<ConversationS
         title: room.settings.title, messages: room.messages.map(message => projectMessage(message, speakers)), interactions: [], allowed,
         loading: false, execution: running || stopping ? 'running' : room.reason === 'unverified' ? 'unknown' : 'idle',
         executionRef: room.activeOperationId, submissionMode: 'send', connection: 'online', hasEarlier: false,
-        composerIndicators: [{id: 'room-budget', label: t('room.tokenBudget'),
-            value: `${room.usedTokens}/${room.settings.tokenBudget}`, progress: Math.min(1, room.usedTokens / room.settings.tokenBudget)},
-            {id: 'room-turns', label: t('room.maxTurns'), value: `${room.turns}/${room.settings.maxTurns}`,
-                progress: Math.min(1, room.turns / room.settings.maxTurns)}],
+        composerIndicators: roomComposerIndicators(t, room),
     };
+}
+
+function roomComposerIndicators(t: RoomPresentation['translate'], room: RoomView): NonNullable<ConversationSnapshot['composerIndicators']> {
+    const budget = room.settings.tokenBudget;
+    const budgetRatio = budget > 0 ? Math.min(1, room.usedTokens / budget) : null;
+    const budgetDetail = budget > 0
+        ? `${room.usedTokens.toLocaleString()} / ${budget.toLocaleString()} (${Math.round((budgetRatio ?? 0) * 100)}%)`
+        : `${room.usedTokens.toLocaleString()}`;
+    return [
+        {
+            id: 'room-budget',
+            label: t('room.tokenBudgetUsage'),
+            value: `${room.usedTokens}/${budget}`,
+            ...(budgetRatio !== null ? {compactValue: `${Math.round(budgetRatio * 100)}%`} : {}),
+            detail: budgetDetail,
+            progress: budgetRatio,
+            ...(budgetRatio !== null && budgetRatio >= 0.85 ? {tone: 'warning' as const} : {}),
+        },
+        {
+            id: 'room-turns',
+            label: t('room.maxTurns'),
+            value: t('room.turnsCompact', {current: String(room.turns), max: String(room.settings.maxTurns)}),
+            detail: `${room.turns} / ${room.settings.maxTurns}`,
+            ...(room.settings.maxTurns > 0 && room.turns >= room.settings.maxTurns ? {tone: 'warning' as const} : {}),
+        },
+    ];
 }
 
 function projectMessage(message: RoomMessage, speakers: Map<string, {avatar: string; name?: string}>): ChatMessage {

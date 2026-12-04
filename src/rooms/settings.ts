@@ -17,6 +17,16 @@ const aliasPattern = /^[\p{L}\p{N}_-]{1,24}$/u;
 const budgetPresetsK = [16, 32, 64, 200] as const;
 const toBudgetK = (tokens: number): number => Math.min(1000, Math.max(2, Math.ceil(tokens / 1000)));
 
+interface AdvancedControls {
+    element: HTMLDetailsElement;
+    speakingMode: HTMLSelectElement;
+    conclusionPolicy: HTMLSelectElement;
+    maxTurns: HTMLInputElement;
+    budget: HTMLInputElement;
+    rules: HTMLTextAreaElement;
+    sync(): void;
+}
+
 export function settingsForm(
     host: RoomPresentation,
     settings: RoomSettings, targets: RoomTarget[], save: Save, cancel?: () => void, isNew = false,
@@ -24,38 +34,36 @@ export function settingsForm(
     const t = host.translate;
     const form = element('form');
     form.className = 'room__form';
+
     const name = input(settings.title);
+    name.className = 'room__title-input';
+    name.placeholder = t('room.titlePlaceholder');
     name.required = true;
     name.maxLength = 160;
-    const rules = textarea(settings.rules);
-    rules.rows = 2;
 
-    const speakingMode = selectOf<RoomSpeakingMode>([
-        ['handoff', t('room.speakingMode.handoff')],
-        ['moderator', t('room.speakingMode.moderator')],
-        ['round-robin', t('room.speakingMode.round-robin')],
-        ['parallel', t('room.speakingMode.parallel')],
-    ], settings.speakingMode ?? 'handoff');
-    const conclusionPolicy = selectOf<RoomConclusionPolicy>([
-        ['any', t('room.conclusionPolicy.any')],
-        ['moderator-only', t('room.conclusionPolicy.moderator-only')],
-        ['turn-limit-only', t('room.conclusionPolicy.turn-limit-only')],
-    ], settings.conclusionPolicy ?? 'any');
-    const maxTurns = numberInput(settings.maxTurns, 1, 20);
-    const budget = numberInput(toBudgetK(settings.tokenBudget), 2, 1000);
-    const budgetBar = budgetPills(budget, () => validate());
+    const hero = element('div');
+    hero.className = 'room__form-hero';
+    const titleField = field(t('room.title'), name);
+    titleField.className = 'room__title-field';
+    hero.append(titleField);
+    if (!targets.length) {
+        const noTargets = element('p', t('room.noTargets'));
+        noTargets.className = 'room__warn';
+        hero.append(noTargets);
+    }
 
-    const membersField = element('fieldset');
-    membersField.className = 'room__section';
-    membersField.append(element('legend', t('room.members')));
+    const advanced = createAdvancedPanel(t, settings, () => validate());
+    const rows: MemberRowHandle[] = [];
+    const memberList = element('div');
+    memberList.className = 'room__member-list';
+    const memberCount = element('span', '0');
+    memberCount.className = 'room__count';
     const harnessWarn = element('p', t('room.multiHarnessWarn'));
     harnessWarn.className = 'room__warn';
     harnessWarn.hidden = true;
     const sharedTarget = element('p', t('room.sharedTarget'));
     sharedTarget.className = 'room__hint';
-    const memberList = element('div');
-    const rows: MemberRowHandle[] = [];
-    const add = button(t('room.addMember'), () => appendMember(undefined, true));
+
     const profileLibrary = createProfileLibrary(host, targets, member => {
         const teammates = rows.map(item => item.read());
         const existing = teammates.map(item => item.alias);
@@ -67,22 +75,37 @@ export function settingsForm(
             ...(hasModerator && member.role === 'moderator' ? {role: 'participant'} : {}),
         });
     });
-    membersField.append(profileLibrary.element, memberList, sharedTarget, harnessWarn, add);
+    profileLibrary.element.hidden = true;
 
+    const toggleProfiles = button(t('room.profiles.title'), () => setProfilesOpen(profileLibrary.element.hidden));
+    toggleProfiles.className = 'room__pill';
+    toggleProfiles.setAttribute('aria-expanded', 'false');
+    const setProfilesOpen = (open: boolean) => {
+        profileLibrary.element.hidden = !open;
+        toggleProfiles.setAttribute('aria-expanded', String(open));
+        toggleProfiles.dataset.active = String(open);
+    };
+
+    const add = button(t('room.addMember'), () => appendMember(undefined, true));
+    add.className = 'room__add-member';
+
+    const membersField = buildMembersSection(t, memberCount, toggleProfiles, add, profileLibrary.element, memberList, sharedTarget, harnessWarn);
     const validation = element('p');
     validation.className = 'room__error';
+    const footerMeta = element('span');
+    footerMeta.className = 'room__footer-meta';
     const submit = element('button', isNew ? t('room.new') : t('room.save'));
     submit.type = 'submit';
-    const footer = element('div');
-    footer.className = 'room__actions';
-    if (cancel) footer.append(button(t('room.cancel'), cancel));
-    footer.append(submit);
+    submit.className = 'room__submit';
+    const footer = buildFormFooter(t, validation, footerMeta, submit, cancel);
 
     const syncOrder = () => {
-        const mode = speakingMode.value as RoomSpeakingMode;
+        const mode = advanced.speakingMode.value as RoomSpeakingMode;
         const firstIdx = resolveFirstSpeakerIndex(rows.map(r => r.read()), mode);
         rows.forEach((row, index) => row.setOrder(index, rows.length, index === firstIdx));
         add.disabled = !targets.length || rows.length >= 12;
+        memberCount.textContent = String(rows.length);
+        footerMeta.textContent = t('room.memberCount', {count: String(rows.length)});
     };
 
     const validate = () => {
@@ -95,10 +118,11 @@ export function settingsForm(
             return target ? [effectiveModelKey(target, member)] : [];
         });
         sharedTarget.hidden = new Set(assigned).size === assigned.length;
-        const issue = validateMembers(t, rows, members, speakingMode.value as RoomSpeakingMode, conclusionPolicy.value as RoomConclusionPolicy);
+        const issue = validateMembers(t, rows, members, advanced.speakingMode.value as RoomSpeakingMode, advanced.conclusionPolicy.value as RoomConclusionPolicy);
         validation.textContent = issue;
+        footerMeta.hidden = !!issue;
         submit.disabled = !targets.length || !rows.length || !!issue;
-        budgetBar.sync();
+        advanced.sync();
     };
 
     const appendMember = (member?: RoomMember, focus = false, collapsed = false) => {
@@ -136,11 +160,11 @@ export function settingsForm(
 
     const applySettings = (next: RoomSettings, collapsed = false) => {
         name.value = next.title;
-        rules.value = next.rules;
-        speakingMode.value = next.speakingMode ?? 'handoff';
-        conclusionPolicy.value = next.conclusionPolicy ?? 'any';
-        maxTurns.value = String(next.maxTurns);
-        budget.value = String(toBudgetK(next.tokenBudget));
+        advanced.rules.value = next.rules;
+        advanced.speakingMode.value = next.speakingMode ?? 'handoff';
+        advanced.conclusionPolicy.value = next.conclusionPolicy ?? 'any';
+        advanced.maxTurns.value = String(next.maxTurns);
+        advanced.budget.value = String(toBudgetK(next.tokenBudget));
         rows.length = 0;
         memberList.replaceChildren();
         for (const member of next.members) appendMember(member, false, collapsed);
@@ -150,32 +174,16 @@ export function settingsForm(
 
     if (isNew && host.templates?.length) {
         let suggestedTitle = '';
-        form.append(presetBar(t, host.templates, template => {
+        hero.append(presetBar(host.templates, template => {
             const title = name.value === suggestedTitle ? '' : name.value;
             const next = buildPresetSettings(template, targets, title);
             suggestedTitle = title.trim() ? '' : next.title;
+            setProfilesOpen(false);
             applySettings(next, true);
         }));
     }
-    const speakingField = speakingModeField(t, speakingMode);
-    const protocol = section(t('room.section.protocol'), rowGrid(speakingField, field(t('room.conclusionPolicy'), conclusionPolicy)));
-    const budgetField = field(t('room.tokenBudget'), budget);
-    budgetField.append(budgetBar.element);
-    const budgetSection = section(t('room.section.budget'), rowGrid(field(t('room.maxTurns'), maxTurns), budgetField));
-    form.append(
-        field(t('room.title'), name),
-        ...(targets.length ? [] : [element('p', t('room.noTargets'))]),
-        membersField,
-        protocol,
-        budgetSection,
-        field(t('room.rules'), rules),
-        validation,
-        footer,
-    );
 
-    speakingMode.onchange = validate;
-    conclusionPolicy.onchange = validate;
-    budget.oninput = () => budgetBar.sync();
+    form.append(hero, membersField, advanced.element, footer);
     applySettings(settings);
 
     form.onsubmit = event => {
@@ -183,19 +191,113 @@ export function settingsForm(
         validate();
         if (submit.disabled) return;
         submit.disabled = true;
-        const mode = speakingMode.value as RoomSpeakingMode;
-        const policy = conclusionPolicy.value as RoomConclusionPolicy;
+        const mode = advanced.speakingMode.value as RoomSpeakingMode;
+        const policy = advanced.conclusionPolicy.value as RoomConclusionPolicy;
         void save({
             title: name.value.trim(),
-            rules: rules.value,
-            maxTurns: maxTurns.valueAsNumber,
-            tokenBudget: Math.round(budget.valueAsNumber * 1000),
+            rules: advanced.rules.value,
+            maxTurns: advanced.maxTurns.valueAsNumber,
+            tokenBudget: Math.round(advanced.budget.valueAsNumber * 1000),
             members: rows.map(row => row.read()),
             ...(mode !== 'handoff' ? {speakingMode: mode} : {}),
             ...(policy !== 'any' ? {conclusionPolicy: policy} : {}),
         }).finally(() => {validate();});
     };
     return form;
+}
+
+function buildMembersSection(
+    t: RoomTranslate, count: HTMLElement, toggleProfiles: HTMLButtonElement, add: HTMLButtonElement,
+    profiles: HTMLElement, list: HTMLElement, sharedTarget: HTMLElement, harnessWarn: HTMLElement,
+): HTMLElement {
+    const sectionNode = element('section');
+    sectionNode.className = 'room__section';
+    const head = element('div');
+    head.className = 'room__section-head';
+    const title = element('h3', t('room.members'));
+    title.className = 'room__section-title';
+    title.append(count);
+    const actions = element('div');
+    actions.className = 'room__section-actions';
+    actions.append(toggleProfiles, add);
+    head.append(title, actions);
+    sectionNode.append(head, profiles, list, sharedTarget, harnessWarn);
+    return sectionNode;
+}
+
+function buildFormFooter(
+    t: RoomTranslate, validation: HTMLElement, meta: HTMLElement, submit: HTMLButtonElement, cancel?: () => void,
+): HTMLElement {
+    const footer = element('div');
+    footer.className = 'room__form-footer';
+    const status = element('div');
+    status.className = 'room__footer-status';
+    status.append(validation, meta);
+    const actions = element('div');
+    actions.className = 'room__actions';
+    if (cancel) actions.append(button(t('room.cancel'), cancel));
+    actions.append(submit);
+    footer.append(status, actions);
+    return footer;
+}
+
+function createAdvancedPanel(t: RoomTranslate, settings: RoomSettings, onChange: () => void): AdvancedControls {
+    const speakingMode = selectOf<RoomSpeakingMode>([
+        ['handoff', t('room.speakingMode.handoff')],
+        ['moderator', t('room.speakingMode.moderator')],
+        ['round-robin', t('room.speakingMode.round-robin')],
+        ['parallel', t('room.speakingMode.parallel')],
+    ], settings.speakingMode ?? 'handoff');
+    const conclusionPolicy = selectOf<RoomConclusionPolicy>([
+        ['any', t('room.conclusionPolicy.any')],
+        ['moderator-only', t('room.conclusionPolicy.moderator-only')],
+        ['turn-limit-only', t('room.conclusionPolicy.turn-limit-only')],
+    ], settings.conclusionPolicy ?? 'any');
+    const maxTurns = numberInput(settings.maxTurns, 1, 20);
+    const budget = numberInput(toBudgetK(settings.tokenBudget), 2, 1000);
+    const budgetBar = budgetPills(budget, onChange);
+    const rules = textarea(settings.rules);
+    rules.rows = 2;
+
+    const details = element('details');
+    details.className = 'room__advanced';
+    const summary = element('summary');
+    summary.className = 'room__advanced-summary';
+    const title = element('span', t('room.advancedSettings'));
+    title.className = 'room__advanced-title';
+    const meta = element('span');
+    meta.className = 'room__advanced-meta';
+    summary.append(title, meta);
+
+    const body = element('div');
+    body.className = 'room__advanced-body';
+    const budgetField = field(t('room.tokenBudget'), budget);
+    budgetField.append(budgetBar.element);
+    body.append(
+        rowGrid(speakingModeField(t, speakingMode), field(t('room.conclusionPolicy'), conclusionPolicy)),
+        rowGrid(field(t('room.maxTurns'), maxTurns), budgetField),
+        field(t('room.rules'), rules),
+    );
+    details.append(summary, body);
+
+    const sync = () => {
+        budgetBar.sync();
+        const modeLabel = t(`room.speakingMode.${speakingMode.value}`);
+        const base = t('room.advancedSummary', {
+            mode: modeLabel,
+            turns: String(maxTurns.value || settings.maxTurns),
+            budget: String(budget.value || toBudgetK(settings.tokenBudget)),
+        });
+        meta.textContent = rules.value.trim() ? `${base} · ${t('room.rulesConfigured')}` : base;
+    };
+
+    speakingMode.onchange = onChange;
+    conclusionPolicy.onchange = onChange;
+    maxTurns.oninput = sync;
+    budget.oninput = sync;
+    rules.oninput = sync;
+
+    return {element: details, speakingMode, conclusionPolicy, maxTurns, budget, rules, sync};
 }
 
 function speakingModeField(t: RoomTranslate, select: HTMLSelectElement): HTMLElement {
@@ -225,57 +327,89 @@ function speakingModeField(t: RoomTranslate, select: HTMLSelectElement): HTMLEle
     return wrap;
 }
 
-function presetBar(t: RoomTranslate, templates: readonly RoomTemplate[], onPick: (template: RoomTemplate) => void): HTMLElement {
+function presetBar(templates: readonly RoomTemplate[], onPick: (template: RoomTemplate) => void): HTMLElement {
     const wrap = element('div');
     wrap.className = 'room__presets';
-    wrap.append(element('span', t('room.presets')));
     const description = element('p');
-    description.className = 'room__hint';
+    description.className = 'room__preset-desc';
     description.hidden = true;
-    const makeButton = (preset: RoomTemplate) => {
-        const btn = button(preset.name, () => {
-            wrap.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
-            btn.setAttribute('aria-pressed', 'true');
-            description.textContent = preset.description ?? '';
-            description.hidden = !preset.description;
-            onPick(preset);
-        });
+
+    const selectPreset = (btn: HTMLButtonElement, preset: RoomTemplate, activateGroup?: () => void) => {
+        activateGroup?.();
+        wrap.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+        btn.setAttribute('aria-pressed', 'true');
+        description.textContent = preset.description ?? '';
+        description.hidden = !preset.description;
+        onPick(preset);
+    };
+
+    const makeButton = (preset: RoomTemplate, activateGroup?: () => void) => {
+        const btn = button(preset.name, () => selectPreset(btn, preset, activateGroup));
         btn.className = 'room__preset';
         btn.dataset.template = preset.id;
         btn.setAttribute('aria-pressed', 'false');
         if (preset.description) btn.title = preset.description;
         return btn;
     };
+
     if (templates.some(item => item.group)) {
-        const groups = new Map<string, RoomTemplate[]>();
-        for (const preset of templates) {
-            const key = preset.group ?? '';
-            const bucket = groups.get(key) ?? [];
-            bucket.push(preset);
-            groups.set(key, bucket);
-        }
-        const grid = element('div');
-        grid.className = 'room__preset-groups';
-        for (const [label, items] of groups) {
-            const row = element('div');
-            row.className = 'room__preset-group';
-            if (label) {
-                const heading = element('span', label);
-                heading.className = 'room__preset-group-label';
-                row.append(heading);
-            }
-            const list = element('div');
-            list.className = 'room__preset-group-items';
-            for (const preset of items) list.append(makeButton(preset));
-            row.append(list);
-            grid.append(row);
-        }
-        wrap.append(grid);
+        appendGroupedPresets(wrap, templates, makeButton);
     } else {
-        for (const preset of templates) wrap.append(makeButton(preset));
+        const list = element('div');
+        list.className = 'room__preset-group-items';
+        for (const preset of templates) list.append(makeButton(preset));
+        wrap.append(list);
     }
     wrap.append(description);
     return wrap;
+}
+
+function appendGroupedPresets(
+    wrap: HTMLElement,
+    templates: readonly RoomTemplate[],
+    makeButton: (preset: RoomTemplate, activateGroup?: () => void) => HTMLButtonElement,
+): void {
+    const groups = new Map<string, RoomTemplate[]>();
+    for (const preset of templates) {
+        const key = preset.group ?? '';
+        const bucket = groups.get(key) ?? [];
+        bucket.push(preset);
+        groups.set(key, bucket);
+    }
+    const tabs = element('div');
+    tabs.className = 'room__preset-tabs';
+    tabs.setAttribute('role', 'tablist');
+    const grid = element('div');
+    grid.className = 'room__preset-groups';
+    const entries: Array<{tab: HTMLButtonElement; row: HTMLElement}> = [];
+
+    const activate = (targetIndex: number) => {
+        entries.forEach((entry, index) => {
+            const active = index === targetIndex;
+            entry.tab.setAttribute('aria-selected', String(active));
+            entry.tab.dataset.active = String(active);
+            entry.row.hidden = !active;
+        });
+    };
+
+    let idx = 0;
+    for (const [label, items] of groups) {
+        const groupIndex = idx++;
+        const tab = button(label, () => activate(groupIndex));
+        tab.className = 'room__preset-tab';
+        tab.setAttribute('role', 'tab');
+        const row = element('div');
+        row.className = 'room__preset-group';
+        const list = element('div');
+        list.className = 'room__preset-group-items';
+        for (const preset of items) list.append(makeButton(preset, () => activate(groupIndex)));
+        row.append(list);
+        tabs.append(tab);
+        grid.append(row);
+        entries.push({tab, row});
+    }
+    activate(0);
+    wrap.append(tabs, grid);
 }
 
 function budgetPills(inputNode: HTMLInputElement, onChange: () => void): {element: HTMLElement; sync(): void} {
@@ -343,13 +477,6 @@ function nextAlias(base: string, existing: string[]): string {
         if (!taken.has(candidate.toLowerCase())) return candidate;
     }
     return clean;
-}
-
-function section(title: string, ...children: HTMLElement[]): HTMLFieldSetElement {
-    const fs = element('fieldset');
-    fs.className = 'room__section';
-    fs.append(element('legend', title), ...children);
-    return fs;
 }
 
 function rowGrid(...children: HTMLElement[]): HTMLDivElement {

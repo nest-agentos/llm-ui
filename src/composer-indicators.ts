@@ -45,7 +45,14 @@ export class ComposerIndicators {
             const node = element('span', 'llm-chat__input-status-item'); node.dataset.tone = item.tone ?? 'normal';
             node.title = `${item.label}: ${item.value}`; node.setAttribute('aria-label', node.title);
             node.append(element('span', 'llm-chat__input-status-label', item.label));
-            if (item.progress !== undefined) node.append(progressMeter(item));
+            if (item.progress !== undefined) {
+                node.append(progressMeter(item));
+                if (item.compactValue) {
+                    const reading = element('span', 'llm-chat__input-meter-value', item.compactValue);
+                    reading.setAttribute('aria-hidden', 'true');
+                    node.append(reading);
+                }
+            }
             else node.append(element('span', 'llm-chat__input-status-value', item.value));
             return node;
         });

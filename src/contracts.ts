@@ -96,6 +96,8 @@ export interface CommandSubmission {
 export interface ComposerIndicator {
     /** Normalized occupancy; null shows an unknown meter, omitted keeps text presentation. */
     readonly progress?: number | null;
+    /** Optional short inline reading shown beside a progress meter on wider viewports. */
+    readonly compactValue?: string;
     readonly id: string;
     readonly label: string;
     readonly value: string;
