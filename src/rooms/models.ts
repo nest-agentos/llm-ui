@@ -72,6 +72,8 @@ export interface RoomProgress {
     synthesizing?: boolean;
 }
 export interface RoomView {
+    archiveAvailable?: boolean;
+    archivedAt?: number;
     id: string;
     updatedAt?: number;
     revision: number;
@@ -102,6 +104,7 @@ export type RoomAction =
     | {kind: 'summarize'; speaker?: string}
     | {kind: 'pause'; expectedExecutionRef?: string}
     | {kind: 'verify'}
+    | {kind: 'archive' | 'unarchive'}
     | {kind: 'artifact'; revision: number; name: string; content: string}
     | {kind: 'branch.create'; revision: number; name?: string; inheritArtifacts?: boolean; forkMessageId?: string}
     | {kind: 'branch.switch'; revision: number; branchId: string}

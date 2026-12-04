@@ -37,6 +37,7 @@ export class RoomPage {
     private readonly roster: RoomRoster;
     private readonly blackboard: Blackboard;
     private readonly configure: HTMLButtonElement;
+    private readonly archive: HTMLButtonElement;
     private readonly asideToggle: HTMLButtonElement;
     private newRoomId = randomUUID();
     private pendingSave?: {key: string; operationId: string; revision: number; settings: RoomSettings};
@@ -64,6 +65,9 @@ export class RoomPage {
         this.blackboard = new Blackboard(options.presentation, (revision, name, content, operationId) =>
             this.apply({kind: 'artifact', revision, name, content}, operationId), error => this.error(error));
         this.configure = button(t('room.settings'), () => {void this.edit();});
+        this.archive = button(t('room.archive'), () => {
+            if (this.state) void this.apply({kind: this.state.archivedAt ? 'unarchive' : 'archive'});
+        });
         this.asideToggle = button(t('room.toggleAside'), () => {
             this.asideOpen = !this.asideOpen;
             this.syncAside();
@@ -265,6 +269,10 @@ export class RoomPage {
         const authors = new Map(room.settings.members.map(member => [member.alias.toLowerCase(), member.displayName ?? `@${member.alias}`]));
         this.blackboard.update(room.artifacts, room.revision, authors);
         this.configure.disabled = !!room.activeOperationId;
+        this.archive.textContent = this.options.presentation.translate(room.archivedAt ? 'room.unarchive' : 'room.archive');
+        this.archive.title = this.options.presentation.translate('room.archiveRetention');
+        this.archive.hidden = !room.archiveAvailable;
+        this.archive.disabled = !!room.activeOperationId;
         this.observe();
     }
     private buildConversation(): void {
@@ -274,7 +282,7 @@ export class RoomPage {
         grid.className = 'room__grid'; container.className = 'room__chat';
         aside.className = 'room__aside'; actions.className = 'room__actions';
         lead.append(this.branches.element, this.status);
-        actions.append(this.configure, this.asideToggle);
+        actions.append(this.archive, this.configure, this.asideToggle);
         header.append(lead, actions);
         aside.append(this.roster.element, this.blackboard.element);
         grid.append(container, aside);
