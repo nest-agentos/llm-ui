@@ -25,6 +25,7 @@ import {ScrollController} from './scroll';
 import {PromptNavigator} from './prompt-navigation';
 import {ComposerHistory} from './composer-history';
 import {SavedPrompts} from './saved-prompts';
+import {observePopupDismiss} from './popup-dismiss';
 import {assertBinding, BindingLifetime, BindingObservation, diagnoseBinding, replaceBindingOptions} from './binding';
 
 interface BindingChange {
@@ -277,18 +278,20 @@ export class ChatController implements ChatView {
     }
     private layout(): void {
         const refresh = this.iconButton('refresh', () => {
+            this.headerMenu.open = false;
             const binding = this.options; void binding.source.refresh?.().catch(error => {if (binding === this.options) this.report(error);});
         }); refresh.hidden = !this.options.source.refresh;
         const collapse = presentButton(button(this.t('toggleAll'), () => {if (this.active) this.setAllCollapsed(this.disclosure.shouldCollapse());}), 'collapse', this.options.presentButton);
         const summary = element('summary'), more = presentButton(button(this.t('more'), () => {this.headerMenu.open = !this.headerMenu.open;}), 'more', this.options.presentButton);
         more.addEventListener('click', event => event.preventDefault()); summary.append(more);
         this.headerMenu.dataset.chatMenu = ''; this.headerMenu.append(summary, this.headerMenuBody);
-        this.headerMenuBody.append(this.search.button, collapse, this.flow.button, this.iconButton('print', () => {void this.print().catch(error => this.report(error));}));
+        this.disposers.push(observePopupDismiss([this.headerMenu], () => {this.headerMenu.open = false;}));
+        this.headerMenuBody.append(refresh, this.search.button, collapse, this.flow.button, this.iconButton('print', () => {void this.print().catch(error => this.report(error));}));
         this.header.append(this.heading, this.status, this.headerExtra, this.headerPrimary, this.headerMenu);
         const media = globalThis.matchMedia?.('(max-width: 768px)');
         const arrange = this.arrangeHeader = () => {
             for (const control of this.header.querySelectorAll('[data-chat-overflow]')) (media?.matches ? this.headerMenuBody : this.headerExtra).append(control);
-            for (const control of [refresh, this.promptsButton]) (media?.matches ? this.headerMenuBody : this.headerPrimary).append(control);
+            (media?.matches ? this.headerMenuBody : this.headerPrimary).append(this.promptsButton);
         };
         arrange(); media?.addEventListener?.('change', arrange); this.disposers.push(() => media?.removeEventListener?.('change', arrange));
         summary.classList.add('ui-nav-button');
@@ -718,7 +721,7 @@ export class ChatController implements ChatView {
         if (this.snapshot) this.executionStatus.update(this.snapshot, active);
         this.ocr.setActive(active); this.active = active; if (!active) {for (const read of this.reads) read.abort(); this.reads.clear(); this.reading = false;} this.composer.setActive(active); if (this.replacing) this.composer.setDictationAvailable(false); this.flow.setActive(active); this.search.setActive(active); if (active) this.changed();
         this.contentList.setActive(active); for (const row of this.rows.values()) row.view.setActive(active);
-        this.scroll.setActive(active); if (!active) {this.navigation.close(false); this.composerHistory?.close(); this.savedPrompts?.close();}
+        this.scroll.setActive(active); if (!active) {this.headerMenu.open = false; this.navigation.close(false); this.composerHistory?.close(); this.savedPrompts?.close();}
         this.activateBinding(this.lifetime, active);
     }
     setFlowEnabled(enabled: boolean): Promise<void> { return this.flow.setEnabled(enabled); }

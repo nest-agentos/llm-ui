@@ -959,6 +959,27 @@ it('moves existing header controls into one menu on narrow screens and releases 
         await view.destroy(); expect(media.removeEventListener).toHaveBeenCalledWith('change', listener);
     } finally {globalThis.matchMedia = previous;}
 });
+
+it('keeps refresh in the header menu and closes it without replacing the draft', async () => {
+    const host = fixture(), refresh = vi.fn(async () => {});
+    const view = await host.open({source: {...host.options.source, refresh}});
+    const menu = host.host.querySelector<HTMLDetailsElement>('.llm-chat__host-menu')!;
+    const action = menu.querySelector<HTMLButtonElement>('[data-chat-action=refresh]')!;
+    view.setText('unsent draft');
+    menu.open = true;
+    menu.querySelector('.llm-chat__header-menu-body')!.dispatchEvent(new Event('pointerdown', {bubbles: true}));
+    expect(menu.open).toBe(true);
+    action.click();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(menu.open).toBe(false);
+    expect(view.getDraft().text).toBe('unsent draft');
+    menu.open = true;
+    host.host.querySelector('textarea')!.dispatchEvent(new Event('pointerdown', {bubbles: true}));
+    expect(menu.open).toBe(false);
+    menu.open = true;
+    host.host.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    expect(menu.open).toBe(false);
+});
 it('presents composer choices through one picker per canonical select and releases portals on rebinding', async () => {
     const host = fixture({mountComposerStart: root => {
         const project = document.createElement('span'); project.textContent = 'Project'; root.append(project); return {destroy: () => project.remove()};

@@ -43,7 +43,7 @@ composerIndicators 是宿主提供的通用只读展示 DTO，库不解释额度
 
 宿主可通过 resolveSubmissionMode(draft, snapshot) 按当前选择投影 send/queue/steer 按钮；该回调仅控制呈现，实际发送由宿主重新校验。选择变化立即刷新按钮，不重建输入或清空草稿。
 
-输入菜单与 PopupPanel 通过 observePopupDismiss 在捕获阶段监听 pointerdown/click/Escape，弹层打开即注册，不能依赖下一帧；外部操作照常执行。aria-controls 关联的 portal 子弹层（含搜索）属于菜单内部，不能在选项执行前误关父菜单；destroy 释放监听，PopupPanel 隐藏时也释放本次监听。
+标题更多、输入菜单与 PopupPanel 使用 ui-common 的 observePopupDismiss。菜单通过 aria-controls 保留关联的 portal 子弹层，外部操作照常执行，destroy 释放监听。标题更多中的刷新只调用当前数据源的 refresh，保留输入草稿。
 
 InstructionQueueView 的可选 recovery.id 可在同 revision 的超时投影中出现，须独立更新展示；recover 需二次点击确认，revision 或目标变化清除确认，不提升旧 CAS。未知结果恢复记录即使队列为空也可展示；执行权威、停止与恢复校验均由宿主负责。
 
