@@ -13,6 +13,9 @@ export class PartView {
     private markdown?: MDxRenderer;
     private extension?: MountedRenderer;
     private tail = Promise.resolve();
+    private pending?: { part: MessagePart; context: RenderContext };
+    private draining = false;
+    private lastKey?: string;
     private content?: HTMLElement;
     private json?: {details: HTMLDetailsElement; summary: HTMLElement; content: HTMLElement; part: Extract<MessagePart, {kind: 'json'}>};
     private tool?: {details: HTMLDetailsElement; label: HTMLElement; state: HTMLElement; content: HTMLElement};
@@ -22,15 +25,34 @@ export class PartView {
         private readonly rendered: () => void, private readonly disclosure: DisclosureController) {}
     whenRendered(): Promise<void> {return this.tail;}
     update(part: MessagePart, context: RenderContext): void {
-        this.tail = this.tail.catch(() => {}).then(async () => {
-            if (this.abort.signal.aborted) return;
-            try { await this.render(part, context); }
-            catch (error) {
-                if (this.abort.signal.aborted) return;
-                this.element.textContent = errorText(error); this.options.onError?.(error);
+        if (this.abort.signal.aborted) return;
+        const key = partRenderKey(part, context);
+        if (key !== undefined && key === this.lastKey && !this.pending) return;
+        this.pending = { part, context };
+        if (this.draining) return;
+        this.draining = true;
+        this.tail = this.tail.catch(() => {}).then(() => this.drain());
+    }
+    private async drain(): Promise<void> {
+        try {
+            while (this.pending && !this.abort.signal.aborted) {
+                const next = this.pending;
+                this.pending = undefined;
+                const key = partRenderKey(next.part, next.context);
+                if (key !== undefined && key === this.lastKey) continue;
+                try {
+                    await this.render(next.part, next.context);
+                    if (!this.abort.signal.aborted) { this.lastKey = key; this.rendered(); }
+                } catch (error) {
+                    if (this.abort.signal.aborted) return;
+                    this.lastKey = undefined;
+                    this.element.textContent = errorText(error); this.options.onError?.(error);
+                    this.rendered();
+                }
             }
-            if (!this.abort.signal.aborted) this.rendered();
-        });
+        } finally {
+            this.draining = false;
+        }
     }
     private async render(part: MessagePart, context: RenderContext): Promise<void> {
         this.element.dataset.kind = part.kind;
@@ -108,9 +130,17 @@ export class PartView {
     }
     destroy(): Promise<void> {
         if (this.disposed) return this.disposed;
-        this.abort.abort(); this.stopDisclosure?.();
+        this.pending = undefined; this.abort.abort(); this.stopDisclosure?.();
         return this.disposed = this.tail.finally(async () => {
             try { this.markdown?.destroy(); } finally { await this.extension?.destroy(); }
         });
     }
+}
+
+function partRenderKey(part: MessagePart, context: RenderContext): string | undefined {
+    if (part.kind === 'extension') return undefined;
+    if (part.kind === 'markdown' || part.kind === 'reasoning') {
+        return JSON.stringify([part, context.message.state === 'streaming']);
+    }
+    return JSON.stringify(part);
 }

@@ -27,6 +27,8 @@ export class MessageView {
     private readonly parts = new Map<string, PartView>();
     private readonly retired: Promise<void>[] = [];
     private editor?: HTMLTextAreaElement;
+    private actionSignature?: string;
+    private readonly actionHandlers = new Map<string, () => Promise<void> | void>();
     private busy = false;
     private closed = false;
     constructor(private readonly options: ChatOptions, private readonly t: Translate,
@@ -75,22 +77,36 @@ export class MessageView {
         return presentButton(button(this.t(action), run), action, this.options.presentButton);
     }
     renderActions(message: ChatMessage, snapshot: ConversationSnapshot): void {
-        this.actions.replaceChildren(); this.moreBody.replaceChildren();
         this.timing.update(message);
         const text = () => message.parts.flatMap(part => 'text' in part ? [part.text] : part.kind === 'json' ? [JSON.stringify(part.value, null, 2)] : []).join('\n\n');
+        const target = { messageId: message.id, expectedRevision: message.revision };
+        const canRetry = !!(this.options.actions.retry && message.allowed?.includes('retry') && snapshot.allowed.includes('retry'));
+        const canEdit = !!(this.options.actions.edit && message.allowed?.includes('edit') && snapshot.allowed.includes('edit'));
+        const hostActions = this.options.messageActions?.({message, snapshot}) ?? [];
+        this.actionHandlers.clear();
+        if (canRetry) this.actionHandlers.set('builtin:retry', () => this.run(() => this.commands.retry(target)));
+        if (canEdit) this.actionHandlers.set('builtin:edit', () => this.openEditor(target, text()));
+        hostActions.forEach((action, index) => {
+            this.actionHandlers.set(`host:${index}:${action.id}`, () => this.run(async () => {await action.run();}));
+        });
+        const signature = JSON.stringify([message.role, canRetry, canEdit,
+            hostActions.map(action => [action.id, action.label, !!action.disabled, action.placement ?? 'bar'])]);
+        if (signature === this.actionSignature) {
+            this.content.setCopySource(text, this.t('copy'), error => this.options.onError?.(error));
+            return;
+        }
+        this.actionSignature = signature;
+        this.actions.replaceChildren(); this.moreBody.replaceChildren();
         this.content.setCopySource(text, this.t('copy'), error => this.options.onError?.(error));
         presentButton(this.content.copyButton, 'copy', this.options.presentButton);
-        const target = { messageId: message.id, expectedRevision: message.revision };
-        if (this.options.actions.retry && message.allowed?.includes('retry') && snapshot.allowed.includes('retry'))
-            this.actions.append(this.iconButton('retry', () => { void this.run(() => this.commands.retry(target)); }));
-
-        if (this.options.actions.edit && message.allowed?.includes('edit') && snapshot.allowed.includes('edit'))
-            (message.role === 'user' ? this.actions : this.moreBody).append(this.iconButton('edit', () => this.openEditor(target, text())));
-        for (const action of this.options.messageActions?.({message, snapshot}) ?? []) {
-            const control = presentButton(button(action.label, () => {void this.run(async () => {await action.run();});}), action.id, this.options.presentButton);
+        if (canRetry) this.actions.append(this.iconButton('retry', () => { void this.actionHandlers.get('builtin:retry')?.(); }));
+        if (canEdit) (message.role === 'user' ? this.actions : this.moreBody).append(this.iconButton('edit', () => { void this.actionHandlers.get('builtin:edit')?.(); }));
+        hostActions.forEach((action, index) => {
+            const key = `host:${index}:${action.id}`;
+            const control = presentButton(button(action.label, () => {void this.actionHandlers.get(key)?.();}), action.id, this.options.presentButton);
             control.disabled = !!action.disabled; control.dataset.hostDisabled = String(!!action.disabled);
             (action.placement === 'more' ? this.moreBody : this.actions).append(control);
-        }
+        });
         this.more.hidden = !this.moreBody.childElementCount; this.actions.append(this.more);
         if (this.busy) this.actions.querySelectorAll('button').forEach(node => {node.disabled = true;});
     }
