@@ -25,7 +25,7 @@ export class ExecutionStatus {
         else if (!state.error && !state.loading && state.execution === 'waiting-input') text += ` · ${this.t('executionWaiting')}`;
         const at = activity?.updatedAt;
         if (Number.isFinite(at) && at! > 0) text += ` · ${this.t('executionLastActivity', {seconds: Math.max(0, Math.floor((Date.now() - at!) / 1000))})}`;
-        this.element.textContent = text;
+        if (this.element.textContent !== text) this.element.textContent = text;
         if (this.active && !this.element.ownerDocument.hidden && running && Number.isFinite(at) && at! > 0)
             this.timer = setTimeout(() => this.render(), 1_000);
     }

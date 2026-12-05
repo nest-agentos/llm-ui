@@ -11,6 +11,7 @@ export class ComposerTargets {
     private readonly feedback = element('p', 'llm-chat__target-notice');
     private catalog?: CallTargetCatalog;
     private selected?: CallTargetRef;
+    private lastSignature?: string;
     private readonly picker: SelectPicker;
     private readonly caption = element('span', 'llm-chat__selector-label');
     constructor(private readonly t: Translate, private readonly changed: (target: CallTargetRef) => void, options: PopupPanelOptions = {}) {
@@ -24,12 +25,22 @@ export class ComposerTargets {
     }
     update(catalog?: CallTargetCatalog, target?: CallTargetRef): void {
         this.catalog = catalog; this.selected = target; this.element.hidden = !catalog;
-        if (!catalog) return;
-        this.caption.textContent = catalog.label ?? this.t('callTarget');
-        this.picker.trigger.setAttribute('aria-label', catalog.label ?? this.t('callTarget'));
-        this.select.setAttribute('aria-label', catalog.label ?? this.t('callTarget'));
+        if (!catalog) { this.lastSignature = undefined; return; }
+        const labelText = catalog.label ?? this.t('callTarget');
+        if (this.caption.textContent !== labelText) this.caption.textContent = labelText;
+        if (this.picker.trigger.getAttribute('aria-label') !== labelText) this.picker.trigger.setAttribute('aria-label', labelText);
+        if (this.select.getAttribute('aria-label') !== labelText) this.select.setAttribute('aria-label', labelText);
         if (!target && catalog.autoSelectFirst !== false && catalog.entries.length) {this.changed({...catalog.entries[0].target}); return;}
-        const chosen = this.choice(); this.select.replaceChildren();
+        const chosen = this.choice();
+        const signature = JSON.stringify({
+            chosen: chosen?.id ?? '',
+            loading: !!catalog.loading,
+            message: catalog.message ?? '',
+            entries: catalog.entries.map(entry => [entry.id, entry.label, entry.group ?? '', entry.icon ?? '', entry.description ?? '']),
+        });
+        if (signature === this.lastSignature) return;
+        this.lastSignature = signature;
+        this.select.replaceChildren();
         if (!chosen) {const option = element('option', undefined, this.t('chooseTarget')); option.value = ''; option.disabled = true; this.select.append(option);}
         const groups = new Map<string, HTMLOptGroupElement>();
         for (const entry of catalog.entries) {
@@ -41,7 +52,9 @@ export class ComposerTargets {
             group.append(option);
         }
         this.select.value = chosen?.id ?? ''; this.select.disabled = catalog.loading || !catalog.entries.length;
-        this.feedback.textContent = catalog.message ?? ''; this.picker.update();
+        const feedbackText = catalog.message ?? '';
+        if (this.feedback.textContent !== feedbackText) this.feedback.textContent = feedbackText;
+        this.picker.update();
     }
     get target(): CallTargetRef | undefined {const choice = this.choice(); return choice && {...choice.target};}
     get contract(): ComposerInputContract | undefined {

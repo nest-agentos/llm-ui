@@ -357,7 +357,7 @@ export class ChatController implements ChatView {
         return new Set(this.options.operations.getSnapshot().filter(record => record.status === 'accepted').map(record => record.context.operationId));
     }
     private render(): void {
-        this.heading.textContent = this.snapshot.title;
+        if (this.heading.textContent !== this.snapshot.title) this.heading.textContent = this.snapshot.title;
         this.defaultTitleBar?.update({title: this.snapshot.title});
         this.executionStatus.update(this.snapshot, this.active);
         this.renderHistory(); this.renderInteractions(); this.renderOperations(); this.updateAvailability();
