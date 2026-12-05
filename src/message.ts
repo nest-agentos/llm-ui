@@ -28,6 +28,7 @@ export class MessageView {
     private readonly retired: Promise<void>[] = [];
     private editor?: HTMLTextAreaElement;
     private actionSignature?: string;
+    private copySource: () => string = () => '';
     private readonly actionHandlers = new Map<string, () => Promise<void> | void>();
     private busy = false;
     private closed = false;
@@ -45,6 +46,8 @@ export class MessageView {
         this.toolGroups = new ToolOutputGroups(this.body, this.t, this.disclosure);
         this.more = this.content.more; this.more.classList.add('llm-chat__message-more');
         this.moreBody = this.content.moreBody; this.moreBody.classList.add('llm-chat__message-menu');
+        this.content.setCopySource(() => this.copySource(), t('copy'), error => options.onError?.(error));
+        presentButton(this.content.copyButton, 'copy', options.presentButton);
         presentButton(this.content.moreButton, 'more', options.presentButton);
         this.element.append(this.feedback);
     }
@@ -79,6 +82,7 @@ export class MessageView {
     renderActions(message: ChatMessage, snapshot: ConversationSnapshot): void {
         this.timing.update(message);
         const text = () => message.parts.flatMap(part => 'text' in part ? [part.text] : part.kind === 'json' ? [JSON.stringify(part.value, null, 2)] : []).join('\n\n');
+        this.copySource = text;
         const target = { messageId: message.id, expectedRevision: message.revision };
         const canRetry = !!(this.options.actions.retry && message.allowed?.includes('retry') && snapshot.allowed.includes('retry'));
         const canEdit = !!(this.options.actions.edit && message.allowed?.includes('edit') && snapshot.allowed.includes('edit'));
@@ -91,14 +95,9 @@ export class MessageView {
         });
         const signature = JSON.stringify([message.role, canRetry, canEdit,
             hostActions.map(action => [action.id, action.label, !!action.disabled, action.placement ?? 'bar'])]);
-        if (signature === this.actionSignature) {
-            this.content.setCopySource(text, this.t('copy'), error => this.options.onError?.(error));
-            return;
-        }
+        if (signature === this.actionSignature) return;
         this.actionSignature = signature;
-        this.actions.replaceChildren(); this.moreBody.replaceChildren();
-        this.content.setCopySource(text, this.t('copy'), error => this.options.onError?.(error));
-        presentButton(this.content.copyButton, 'copy', this.options.presentButton);
+        this.actions.replaceChildren(this.content.copyButton); this.moreBody.replaceChildren();
         if (canRetry) this.actions.append(this.iconButton('retry', () => { void this.actionHandlers.get('builtin:retry')?.(); }));
         if (canEdit) (message.role === 'user' ? this.actions : this.moreBody).append(this.iconButton('edit', () => { void this.actionHandlers.get('builtin:edit')?.(); }));
         hostActions.forEach((action, index) => {

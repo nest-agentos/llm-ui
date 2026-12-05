@@ -1019,6 +1019,30 @@ it('keeps message timing in the shared header and secondary actions tied to thei
     expect(button.textContent).toBe('Delete'); button.click(); await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
 });
 
+it('keeps the history copy icon and copies the latest message revision', async () => {
+    const host = fixture({presentButton: (node, action) => {
+        if (action === 'copy') node.innerHTML = '<svg aria-hidden="true"></svg>';
+    }});
+    const message = user('Initial');
+    host.publish({messages: [message]});
+    await host.open();
+    const button = host.host.querySelector<HTMLButtonElement>('.llm-chat__message [data-chat-action=copy]')!;
+    const icon = button.querySelector('svg');
+    expect(icon).not.toBeNull();
+
+    host.publish({messages: [{...message, revision: message.revision + 1,
+        parts: [{id: 'text', kind: 'markdown', text: 'Updated'}]}]});
+    expect(button.querySelector('svg')).toBe(icon);
+    expect(button.getAttribute('aria-label')).toBe('复制');
+
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText}});
+    try {
+        button.click();
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('Updated'));
+    } finally {delete (navigator as any).clipboard;}
+});
+
 it('keeps all published Agent and Flow choices searchable under their original category filters', async () => {
     const host = fixture(); host.publish({callTargets: {loading: false, autoSelectFirst: false, entries: [
         {id: 'agent', label: 'Agent choice', group: 'Agent', description: 'Agent description', target: {kind: 'agent', id: 'same', version: '1', digest: 'agent'}},
