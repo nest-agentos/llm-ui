@@ -6,6 +6,23 @@ import {defaultRoomConnection} from './presets';
 
 const defaultOutputTokens = 16_384;
 
+function memberOutputLimit(t: RoomTranslate, saved?: number): HTMLSelectElement {
+    const value = String(saved ?? defaultOutputTokens);
+    const select = buildSelect([
+        ['512', t('room.verbosity.512')],
+        ['1024', t('room.verbosity.1024')],
+        ['2048', t('room.verbosity.2048')],
+        ['4096', t('room.verbosity.4096')],
+        ['8192', t('room.verbosity.8192')],
+        [String(defaultOutputTokens), t('room.verbosity.16384')],
+    ], value);
+    if (!select.value && saved) {
+        select.append(option(value, value));
+        select.value = value;
+    }
+    return select;
+}
+
 export interface MemberRowHandle {
     element: HTMLElement;
     read(): RoomMember;
@@ -228,19 +245,7 @@ export function createMemberRow(
     const target = buildTargetSelect(t, targets, member);
     const model = element('select');
     const effort = element('select');
-    const verbosity = buildSelect([
-        ['512', t('room.verbosity.512')],
-        ['1024', t('room.verbosity.1024')],
-        ['2048', t('room.verbosity.2048')],
-        ['4096', t('room.verbosity.4096')],
-        ['8192', t('room.verbosity.8192')],
-        [String(defaultOutputTokens), t('room.verbosity.16384')],
-    ], String(member?.maxOutputTokens ?? defaultOutputTokens));
-    if (!verbosity.value && member?.maxOutputTokens) {
-        const saved = String(member.maxOutputTokens);
-        verbosity.append(option(saved, saved));
-        verbosity.value = saved;
-    }
+    const verbosity = host.showMemberOutputLimit === false ? undefined : memberOutputLimit(t, member?.maxOutputTokens);
     const instructions = textarea(member?.instructions ?? '');
     instructions.rows = 2;
 
@@ -250,7 +255,7 @@ export function createMemberRow(
         ['standard', t('room.tier.standard')], ['fast', t('room.tier.fast')], ['optimal', t('room.tier.optimal')],
     ], member?.tier ?? 'standard');
     const tierField = field(t('room.tier'), tier);
-    const verbosityField = field(t('room.verbosity'), verbosity);
+    const verbosityField = verbosity && field(t('room.verbosity'), verbosity);
     const hint = element('p', t('room.nativeBudget'));
     hint.className = 'room__hint';
 
@@ -269,7 +274,7 @@ export function createMemberRow(
         const chosenTarget = selectedTarget();
         const isHarness = target.value.startsWith('harness:');
         hint.hidden = !isHarness;
-        verbosityField.hidden = isHarness;
+        if (verbosityField) verbosityField.hidden = isHarness;
         currentModels = populateModels(t, model, chosenTarget, tierModel(chosenTarget), savedModel);
         modelField.hidden = !chosenTarget || (!currentModels.length && !savedModel);
         syncEfforts(savedEffort);
@@ -282,12 +287,13 @@ export function createMemberRow(
     alias.oninput = () => {autoAlias = !alias.value.trim(); callbacks.onChange();};
     displayName.oninput = () => callbacks.onChange();
     role.onchange = () => callbacks.onChange();
-    verbosity.onchange = () => callbacks.onChange();
+    if (verbosity) verbosity.onchange = () => callbacks.onChange();
     syncTarget(member?.modelId, member?.reasoningEffort);
 
     const identityRow = element('div');
     identityRow.className = 'room__member-grid';
-    identityRow.append(field(t('room.displayName'), displayName), field(t('room.alias'), alias), field(t('room.role'), role), verbosityField);
+    identityRow.append(field(t('room.displayName'), displayName), field(t('room.alias'), alias), field(t('room.role'), role));
+    if (verbosityField) identityRow.append(verbosityField);
     const runtimeRow = element('div');
     runtimeRow.className = 'room__member-grid';
     runtimeRow.append(field(t('room.target'), target), modelField, effortField, tierField);
@@ -331,7 +337,6 @@ export function createMemberRow(
         read: () => {
             const isHarness = target.value.startsWith('harness:');
             const id = target.value.includes(':') ? target.value.slice(target.value.indexOf(':') + 1) : '';
-            const maxOut = Number(verbosity.value);
             return {
                 alias: alias.value.trim(),
                 ...(displayName.value.trim() ? {displayName: displayName.value.trim()} : {}),
@@ -342,7 +347,7 @@ export function createMemberRow(
                 ...(model.value ? {modelId: model.value} : {}),
                 ...(!isHarness && tier.value !== 'standard' ? {tier: tier.value as RoomMemberTier} : {}),
                 ...(effort.value ? {reasoningEffort: effort.value} : {}),
-                ...(!isHarness ? {maxOutputTokens: maxOut} : {}),
+                ...(!isHarness && verbosity ? {maxOutputTokens: Number(verbosity.value)} : {}),
             };
         },
         setOrder: (index, total, isFirst) => {

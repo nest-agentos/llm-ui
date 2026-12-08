@@ -20,6 +20,7 @@ export interface RoomPresentation {
     presentButton?: ChatOptions['presentButton'];
     onDictationDiagnostic?: ChatOptions['onDictationDiagnostic'];
     showDictation?: boolean;
+    showMemberOutputLimit?: boolean;
     markdown?: (host: HTMLElement, text: string, editable: boolean) => Promise<RoomMarkdown>;
     copyIcon?: string;
     copyMarkdown?: (text: string) => Promise<void>;
