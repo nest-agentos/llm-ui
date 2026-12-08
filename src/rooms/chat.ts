@@ -146,7 +146,8 @@ function projectRoom(host: RoomPresentation, room: RoomView): Omit<ConversationS
         avatar: resolveRoomAvatar(host.avatars, member.avatar, index).id, name: member.displayName,
     }]));
     return {
-        title: room.settings.title, messages: room.messages.map(message => projectMessage(message, speakers)), interactions: [], allowed,
+        title: room.settings.title, messages: [...room.messages.map(message => projectMessage(message, speakers)),
+            ...(room.liveMessages ?? []).map(message => projectMessage(message, speakers, true))], interactions: [], allowed,
         loading: false, execution: running || stopping ? 'running' : room.reason === 'unverified' ? 'unknown' : 'idle',
         executionRef: room.activeOperationId, submissionMode: 'send', connection: 'online', hasEarlier: false,
         composerIndicators: roomComposerIndicators(t, room),
@@ -179,11 +180,11 @@ function roomComposerIndicators(t: RoomPresentation['translate'], room: RoomView
     ];
 }
 
-function projectMessage(message: RoomMessage, speakers: Map<string, {avatar: string; name?: string}>): ChatMessage {
+function projectMessage(message: RoomMessage, speakers: Map<string, {avatar: string; name?: string}>, streaming=false): ChatMessage {
     const human = message.speaker === 'user';
     const speaker = speakers.get(message.speaker.toLowerCase());
     const label = speaker?.name ? `${speaker.name} (@${message.speaker})` : '@' + message.speaker;
-    return {id: message.id, revision: 0, role: human ? 'user' : 'assistant', state: 'complete',
+    return {id: message.id, revision: 0, role: human ? 'user' : 'assistant', state: streaming ? 'streaming' : 'complete',
         ...(message.createdAt !== undefined ? {timestamp: message.createdAt} : {}),
         ...(human ? {acceptance: 'confirmed', submissionId: message.id} : {}),
         parts: [...(human ? [] : [{kind: 'extension' as const, id: 'speaker', type: speakerPart,

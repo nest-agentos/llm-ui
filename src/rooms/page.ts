@@ -14,6 +14,7 @@ export interface RoomViewOptions {
     roomId?: string;
     targets(): Promise<import('./models').RoomTarget[]>;
     read(operationId: string, roomId?: string, branchId?: string): Promise<RoomView>;
+    observeUpdates?(listener:()=>void):()=>void;
     change(action: RoomAction, operationId: string, roomId: string): Promise<RoomView>;
     mentions(query: string): Promise<readonly ResourceCandidate[]>;
     preview(text: string): Promise<RoomReferencePreview>;
@@ -45,6 +46,7 @@ export class RoomPage {
     private state?: RoomView;
     private timer?: ReturnType<typeof setTimeout>;
     private observing?: MutationObserver;
+    private stopUpdates?:()=>void;
     private disposed = false;
     private visible = true;
     private pending = 0;
@@ -81,6 +83,8 @@ export class RoomPage {
     }
     async mount(panel: HTMLElement): Promise<void> {
         panel.replaceChildren(this.root);
+        this.stopUpdates?.();
+        this.stopUpdates=this.options.observeUpdates?.(()=>this.invalidate());
         await this.activate();
         await this.chatMount;
         if (this.disposed || !this.options.roomId) return;
@@ -216,7 +220,7 @@ export class RoomPage {
         this.observe();
     }
     invalidate(): void {
-        if (!this.visible || this.disposed || this.root.closest('[hidden]')) return;
+        if (!this.visible || this.disposed || document.hidden || this.root.closest('[hidden]')) return;
         void this.activate();
     }
     private async refreshRoom(): Promise<void> {
@@ -251,10 +255,11 @@ export class RoomPage {
     }
     private render(room: RoomView): void {
         const previous = this.state;
-        if (previous && (previous.revision > room.revision
-            || previous.revision === room.revision && previous.reason === room.reason
-                && previous.speaker === room.speaker && sameSpeakers(previous.activeSpeakers, room.activeSpeakers)
-                && previous.activeBranchId === room.activeBranchId)) {
+        if (previous && previous.revision > room.revision) {this.observe();return;}
+        if (previous && previous.revision === room.revision && previous.reason === room.reason
+            && previous.speaker === room.speaker && sameSpeakers(previous.activeSpeakers, room.activeSpeakers)
+            && previous.activeBranchId === room.activeBranchId) {
+            if (!sameLiveMessages(previous.liveMessages,room.liveMessages)) {this.state=room;this.chat?.update(room);}
             this.observe();
             return;
         }
@@ -375,6 +380,7 @@ export class RoomPage {
         this.alerts.append(document.createTextNode(' '), retry);
     }
     async destroy(): Promise<void> {
+        this.stopUpdates?.();
         this.disposed = true;
         document.removeEventListener('visibilitychange', this.observe);
         this.observing?.disconnect(); clearTimeout(this.timer);
@@ -388,6 +394,10 @@ export class RoomPage {
 function sameSpeakers(left?: string[], right?: string[]): boolean {
     return left === right || (!!left && !!right && left.length === right.length
         && left.every((speaker, index) => speaker === right[index]));
+}
+
+function sameLiveMessages(left:RoomMessage[] = [],right:RoomMessage[] = []):boolean {
+    return left.length===right.length && left.every((message,index)=>message.id===right[index].id && message.text===right[index].text);
 }
 
 function suggestArtifactName(t: RoomViewOptions['presentation']['translate'], room: RoomView, message: RoomMessage): string {
