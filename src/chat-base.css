@@ -115,7 +115,8 @@
 
 .llm-chat__input-menu { position: relative; }
 .llm-chat__input-menu > summary { cursor: pointer; padding: 4px 8px; }
-.llm-chat__input-menu-body { position: absolute; inset-inline-end: 0; bottom: 100%; z-index: 30; min-width: min(300px, 80vw); max-height: 35vh; overflow: auto; padding: 12px; background: var(--llm-bg-primary, Canvas); border: 1px solid var(--llm-chat-border); border-radius: 8px; box-shadow: 0 8px 24px #0002; }
+.llm-chat__input-menu-body { position: absolute; inset-inline-end: 0; bottom: 100%; z-index: 30; min-width: min(312px, 86vw); max-height: min(65vh, 520px); overflow: auto; padding: 10px; background: var(--llm-bg-primary, Canvas); border: 1px solid var(--llm-chat-border); border-radius: 10px; box-shadow: 0 8px 24px #0002; }
+.llm-chat__composer-menu { display: flex; flex-direction: column; gap: 4px; }
 .llm-chat__composer:has(.llm-chat__input-menu[open]) { overflow: visible; }
 .llm-chat__composer-menu .llm-chat__host-menu { margin-inline-start: 0; }
 .llm-chat__composer-menu .llm-chat__host-menu > div { position: static; min-width: 0; box-shadow: none; }
