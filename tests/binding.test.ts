@@ -192,6 +192,28 @@ it('prepares a host operation identity and sends the frozen draft through its re
     expect(diagnostics).toContainEqual(expect.objectContaining({operationId: 'host-submission', stage: 'prepare', result: 'success'}));
     expect(JSON.stringify(diagnostics)).not.toContain('First input');
 });
+it.each([
+    {inactive: true, code: 'VIEW_INACTIVE'},
+    {inactive: false, code: 'CHAT_ACTION_NOT_ALLOWED'},
+])('reports the exact pre-dispatch guard after draft handoff ($code)', async ({inactive, code}) => {
+    const first = binding('chat', 'draft'), next = binding('chat', 'session'), onDiagnostic = vi.fn();
+    const f = await mount({...first.options, onDiagnostic});
+    first.options.actions.prepareSend = async () => {
+        await f.view.replaceBinding(next.options);
+        if (inactive) f.view.setActive(false);
+        else next.publish({allowed: []});
+        return {operationId: 'host-submission', viewId: 'session'};
+    };
+    f.view.setText('Private draft text');
+    await expect(f.view.submit()).rejects.toMatchObject({code, message: 'Operation is unavailable'});
+    expect(onDiagnostic).toHaveBeenCalledWith(expect.objectContaining({operationId: 'host-submission', kind: 'send',
+        stage: 'dispatch.gate', result: 'failed', code, durationMs: expect.any(Number)}));
+    expect(JSON.stringify(onDiagnostic.mock.calls)).not.toContain('Private draft text');
+    expect(next.send).not.toHaveBeenCalled();
+    expect(next.options.operations.getSnapshot()).toEqual([]);
+    expect(f.view.getDraft().text).toBe('Private draft text');
+});
+
 it('resumes an existing host operation without registering or sending it again', async () => {
     const first = binding(), f = await mount(first.options); f.view.setText('Keep resumed input');
     first.options.actions.prepareSend = vi.fn(async () => null);

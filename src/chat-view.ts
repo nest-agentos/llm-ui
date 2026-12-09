@@ -549,7 +549,13 @@ export class ChatController implements ChatView {
     }
     private async perform(kind: ActionName, input: JsonValue, action: (context: OperationContext) => Promise<OperationReceipt>,
         draft?: import('./contracts').ComposerDraft, prepared?: SendPreparation): Promise<void> {
-        if (this.closed || !this.active || this.replacing || !this.can(kind)) throw new Error('Operation is unavailable');
+        const blocked = this.dispatchBlock(kind);
+        if (blocked) {
+            const operationId = prepared?.operationId ?? randomUUID();
+            diagnoseOperation(this.options.onDiagnostic, {operationId, kind, stage: 'dispatch.gate', result: 'failed'},
+                prepared?.submittedAt ?? Date.now(), blocked);
+            throw Object.assign(new Error('Operation is unavailable'), {code: blocked, operationId});
+        }
         const key = operationKey(kind, input);
         if (this.pendingTransport(key)) return;
         if (this.records().some(record => operationKey(record.kind, record.input) === key
@@ -566,6 +572,13 @@ export class ChatController implements ChatView {
                     record.context.operationId === context.operationId && record.status === 'submitting')) this.render();
             }
         }
+    }
+    private dispatchBlock(kind: ActionName): string | undefined {
+        if (this.closed) return 'VIEW_CLOSED';
+        if (!this.active) return 'VIEW_INACTIVE';
+        if (this.replacing) return 'VIEW_REBINDING';
+        if (!this.options.actions[kind]) return 'CHAT_ACTION_MISSING';
+        if (!this.snapshot.allowed.includes(kind)) return 'CHAT_ACTION_NOT_ALLOWED';
     }
     private pendingTransport(key: string): boolean {
         const running = this.inFlight.get(key);

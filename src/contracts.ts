@@ -144,7 +144,7 @@ export interface OperationContext { readonly viewId: string; readonly operationI
 export interface OperationDiagnostic {
     readonly operationId: string;
     readonly kind: OperationKind;
-    readonly stage: 'prepare' | 'register' | 'dispatch' | 'receipt' | 'reconcile';
+    readonly stage: 'prepare' | 'register' | 'dispatch.gate' | 'dispatch' | 'receipt' | 'reconcile';
     readonly result: 'started' | 'success' | 'failed' | OperationReceipt['status'];
     readonly durationMs: number;
     readonly code?: string;
