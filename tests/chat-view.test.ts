@@ -1058,13 +1058,20 @@ it('keeps all published Agent and Flow choices searchable under their original c
     popup.querySelector<HTMLElement>('.llm-popup__item')!.click();
     expect(view.getDraft().target).toEqual({kind: 'flow', id: 'same', version: '2', digest: 'flow'});
 });
-it('shows queue semantics only when the host declares them and restores send after execution', async () => {
+it('marks the submit button busy while generating and keeps queue submission available', async () => {
     const present = vi.fn((node: HTMLButtonElement, action: string) => {if (action === 'queue') node.innerHTML = '<svg aria-hidden="true"></svg>';});
-    const f = fixture({presentButton: present}); await f.open();
+    const f = fixture({presentButton: present}); const view = await f.open(); view.setText('Follow-up');
     f.publish({execution: 'running', submissionMode: 'queue'});
     const submit = f.host.querySelector<HTMLButtonElement>('.llm-chat__composer button[type=submit]')!;
-    expect(submit.dataset.chatAction).toBe('queue'); expect(submit.title).toContain('队列'); expect(submit.getAttribute('aria-label')).toContain('队列');
+    expect(submit.dataset.chatAction).toBe('queue');
+    expect(submit.disabled).toBe(false);
+    expect(submit.getAttribute('aria-busy')).toBe('true');
+    expect(submit.title).toContain('正在生成');
+    expect(submit.getAttribute('aria-label')).toContain('队列');
     expect(submit.querySelector('svg')).not.toBeNull();
+    f.publish({execution: 'waiting-input', submissionMode: 'queue'});
+    expect(submit.hasAttribute('aria-busy')).toBe(false);
+    expect(submit.title).not.toContain('正在生成');
     f.publish({execution: 'idle', submissionMode: 'send'}); expect(submit.dataset.chatAction).toBe('send'); expect(submit.title).toBe('发送');
 });
 

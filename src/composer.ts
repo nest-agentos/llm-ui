@@ -355,16 +355,29 @@ export class Composer {
         this.refreshImages();
         this.indicators.update(snapshot.composerIndicators, snapshot.canRefreshComposerIndicators ? this.options.actions.refreshComposerIndicators : undefined);
         this.snapshot = snapshot; this.commands.update(snapshot.commands);
-        const action = this.options.resolveSubmissionMode?.(this.draft, snapshot) ?? snapshot.submissionMode ?? 'send';
-        if (this.send.dataset.chatAction !== action) {
-            this.send.textContent = this.t(action); presentButton(this.send, action, this.options.presentButton);
-        }
+        this.updateSend(snapshot);
         this.targets.update(snapshot.callTargets, this.draft.target);
         this.arguments.update(this.targets.enabled ? this.targets.contract : snapshot.inputContract, this.draft.input, this.options.inputPresentation);
         this.renderSelectors();
         const valid = localCommand || this.validInput;
         this.send.disabled = !canSend || this.uploading || !valid;
         this.attachmentList.update(this.draft.attachments.length + this.uploads.size, this.uploads.size > 0, this.imageFailure || [...this.uploads.values()].some(upload => !!upload.error));
+    }
+    private updateSend(snapshot: ConversationSnapshot): void {
+        const action = this.options.resolveSubmissionMode?.(this.draft, snapshot) ?? snapshot.submissionMode ?? 'send';
+        const busy = snapshot.execution === 'running';
+        const wasBusy = this.send.getAttribute('aria-busy') === 'true';
+        if (this.send.dataset.chatAction === action && wasBusy === busy) return;
+        this.send.textContent = this.t(action);
+        presentButton(this.send, action, this.options.presentButton);
+        if (!busy) {
+            this.send.removeAttribute('aria-busy');
+            return;
+        }
+        this.send.setAttribute('aria-busy', 'true');
+        const label = `${this.t('generating')} · ${this.send.getAttribute('aria-label') ?? this.t(action)}`;
+        this.send.title = label;
+        this.send.setAttribute('aria-label', label);
     }
     private renderSelectors(): void {
         const selectors = this.snapshot?.selectors ?? [];
