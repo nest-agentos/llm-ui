@@ -335,6 +335,7 @@ export interface ChatView {
     print(): Promise<void>;
     retryMessage(target: MessageTarget): Promise<void>;
     readonly inputBusy: boolean;
+    hasPendingInput(): boolean;
     /** Omit draft to retain the current input; another conversation requires an explicit draft. */
     replaceBinding(binding: ChatBinding, options?: {readonly draft?: ComposerDraft}): Promise<void>;
     setActive(active: boolean): void;

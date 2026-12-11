@@ -119,6 +119,7 @@ export class RoomChat {
         if (!visible) this.references?.hide();
         this.view?.setActive(visible);
     }
+    hasPendingInput(): boolean {return this.view?.hasPendingInput() ?? false;}
     async destroy(): Promise<void> {
         this.disposed = true;
         this.references?.destroy();

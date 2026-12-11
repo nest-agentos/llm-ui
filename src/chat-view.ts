@@ -146,6 +146,10 @@ export class ChatController implements ChatView {
             () => {if (this.options === options) this.operationChanged();});
     }
     get inputBusy(): boolean {return this.replacing || this.composer.pending;}
+    hasPendingInput(): boolean {
+        const draft = this.getDraft();
+        return !!(this.inputBusy || draft.text || draft.attachments.length || draft.input || draft.context?.value != null);
+    }
     async replaceBinding(binding: ChatBinding, replacement: {readonly draft?: ComposerDraft} = {}): Promise<void> {
         const change: BindingChange = {operationId: randomUUID(), started: Date.now(), stage: 'flush', committed: false};
         const lifetime = new BindingLifetime(binding);

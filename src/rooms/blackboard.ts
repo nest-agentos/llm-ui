@@ -75,6 +75,7 @@ export class Blackboard {
         this.disposing.add(pending);
         void pending.finally(() => this.disposing.delete(pending));
     }
+    hasOpenDraft(): boolean {return !!this.closeDraft;}
     async destroy(): Promise<void> {
         for (const row of this.rows.values()) this.remove(row);
         this.rows.clear();

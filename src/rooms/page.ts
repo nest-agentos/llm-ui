@@ -219,6 +219,9 @@ export class RoomPage {
         if (visible) this.invalidate();
         this.observe();
     }
+    canAutoClose(): boolean {
+        return !this.editing && !this.pending && !this.pendingSave && !this.chat?.hasPendingInput() && !this.blackboard.hasOpenDraft();
+    }
     invalidate(): void {
         if (!this.visible || this.disposed || document.hidden || this.root.closest('[hidden]')) return;
         void this.activate();
