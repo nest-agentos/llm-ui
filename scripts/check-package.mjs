@@ -9,7 +9,7 @@ const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 assert.deepEqual(Object.keys(manifest.dependencies).sort(), ['@nestos/mdxeditor', '@nestos/ui-common']);
 assert.match(manifest.dependencies['@nestos/mdxeditor'], /^\^?\d+\.\d+\.\d+$/);
 for (const key of ['peerDependencies', 'optionalDependencies']) assert.equal(Object.keys(manifest[key] ?? {}).length, 0);
-assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './flow', './flow.css', './forms', './forms.css', './rooms', './rooms.css', './settings', './settings.css', './style.css']);
+assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './dictation', './flow', './flow.css', './forms', './forms.css', './rooms', './rooms.css', './settings', './settings.css', './style.css']);
 for (const [name, target] of Object.entries(manifest.publishConfig.exports)) {
     for (const path of targets(target))
         assert.ok(existsSync(resolve(root, path)), `${name}: missing published artifact ${path}`);
@@ -46,6 +46,9 @@ function specifiers(text, filename) {
     }
     visit(source); return names;
 }
+const dictation = resolve(root, 'dist/dictation.js');
+assert.equal(specifiers(readFileSync(dictation, 'utf8'), dictation).size, 0, 'Dictation must remain standalone');
+
 for (const folder of ['src', 'dist']) for (const file of files(resolve(root, folder))) {
     for (const name of specifiers(readFileSync(file, 'utf8'), file)) {
         if (name.startsWith('.')) assert.ok(resolve(dirname(file), name).startsWith(root + '/'), `Escaped package: ${file} -> ${name}`);

@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./style.css": "./src/style.css",
+    "./dictation": "./src/dictation.ts",
     "./flow": "./src/flow.ts",
     "./forms": "./src/parameter-form.ts",
     "./forms.css": "./src/forms.css",
@@ -34,6 +35,10 @@
         }
       },
       "./style.css": "./dist/style.css",
+      "./dictation": {
+        "types": "./dist/dictation.d.ts",
+        "import": "./dist/dictation.js"
+      },
       "./flow": {
         "types": "./dist/flow.d.ts",
         "import": "./dist/flow.js"
