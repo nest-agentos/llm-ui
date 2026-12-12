@@ -27,3 +27,16 @@ it('supports PageDown and PageUp from chat controls without taking editor or dia
     cleanups.splice(0).forEach(close => close());
     f.button.dispatchEvent(new KeyboardEvent('keydown', {key: 'PageDown', bubbles: true, cancelable: true})); expect(f.history.scrollTop).toBe(0);
 });
+it('does not suspend following at a page boundary or scroll through the prompt overlay', () => {
+    const f = fixture();
+    f.history.scrollTop = 1600;
+    f.button.dispatchEvent(new KeyboardEvent('keydown', {key: 'PageDown', bubbles: true, cancelable: true}));
+    expect(f.history.scrollTop).toBe(1600);
+    const panel = document.createElement('section');
+    panel.className = 'llm-prompt-nav';
+    panel.append(f.button); f.root.append(panel);
+    f.button.dispatchEvent(new WheelEvent('wheel', {deltaY: -120, bubbles: true, cancelable: true}));
+    f.button.dispatchEvent(new KeyboardEvent('keydown', {key: 'PageUp', bubbles: true, cancelable: true}));
+    expect(f.history.scrollTop).toBe(1600);
+    expect(f.paused()).toBe(0);
+});

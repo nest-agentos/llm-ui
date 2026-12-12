@@ -2,7 +2,7 @@ import type {Translation} from './contracts';
 import { revealRenderedContent } from '@nestos/mdxeditor';
 import { button, element } from './dom';
 import { translator, type Translate } from './i18n';
-import { clearContentHighlights, highlightContent, type ContentMatch, type SearchContent } from './search-matches';
+import { clearContentHighlights, highlightContent, searchContents, searchPattern, highlightRow, type ContentMatch, type SearchContent } from './search-matches';
 
 export type { SearchContent } from './search-matches';
 let searchId = 0;
@@ -43,6 +43,8 @@ export class ConversationSearch {
     private matches: ContentMatch[] = [];
     private index = -1;
     private scheduled = false;
+    private readonly rows = new Map<string, {content: SearchContent; matches: ContentMatch[]}>();
+    private readonly dirty = new Set<string>();
     private active = true;
     private closed = false;
     private readonly observer?: MutationObserver;
@@ -76,7 +78,7 @@ export class ConversationSearch {
     private hide(): void {
         this.element.hidden = true; this.button.setAttribute('aria-expanded', 'false');
         this.observer?.disconnect();
-        clearContentHighlights(this.history); this.matches = []; this.index = -1; this.button.focus();
+        this.clear(); this.index = -1; this.button.focus();
     }
     private handleKey(event: KeyboardEvent): void {
         if (this.closed || !this.active || event.isComposing || event.keyCode === 229) return;
@@ -89,34 +91,67 @@ export class ConversationSearch {
             event.preventDefault(); this.move(event.shiftKey ? -1 : 1);
         }
     }
-    refresh(): void {
-        if (this.closed || !this.active || this.element.hidden || this.scheduled) return;
+    refresh(id?: string): void {
+        if (this.closed || !this.active || this.element.hidden || !this.input.value.trim()) return;
+        if (id === undefined || !this.rows.has(id)) this.rows.clear();
+        else this.dirty.add(id);
+        if (this.scheduled) return;
         this.scheduled = true;
         queueMicrotask(() => {
             this.scheduled = false;
-            if (!this.closed && this.active && !this.element.hidden) this.update();
+            if (!this.closed && this.active && !this.element.hidden) this.update(this.rows.size > 0);
         });
     }
-    private update(): void {
+    private clear(): void {
+        clearContentHighlights(this.history);
+        this.matches = []; this.rows.clear(); this.dirty.clear();
+    }
+    private collect(partial: boolean): void {
+        const query = this.input.value.trim();
+        if (!partial) this.clear();
+        if (!query) return;
+        if (this.binding.getContents) {
+            this.matches = highlightContent(this.history, query, this.binding.getContents());
+            return;
+        }
+        const pattern = searchPattern(query);
+        if (partial) {
+            for (const id of this.dirty) {
+                const row = this.rows.get(id)!;
+                clearContentHighlights(row.content.element);
+                row.matches = highlightRow(row.content, pattern);
+            }
+            this.dirty.clear();
+        } else {
+            for (const content of searchContents(this.history))
+                this.rows.set(content.id, {content, matches: highlightRow(content, pattern)});
+        }
+        this.matches = [...this.rows.values()].flatMap(row => row.matches);
+    }
+    private update(partial = false): void {
         this.observer?.disconnect();
         const previous = this.matches[this.index], index = this.index;
-        clearContentHighlights(this.history);
-        const query = this.input.value.trim(); this.matches = query ? highlightContent(this.history, query, this.binding.getContents?.()) : [];
+        this.collect(partial);
         const retained = previous ? this.matches.findIndex(match => match.messageId === previous.messageId && match.offset === previous.offset) : -1;
         this.index = !this.matches.length ? -1 : retained >= 0 ? retained : Math.max(0, Math.min(index, this.matches.length - 1));
-        this.present();
+        this.present(previous);
         this.observe();
     }
     private move(direction: number): void {
         if (!this.matches.length) return;
-        this.index = (this.index + direction + this.matches.length) % this.matches.length; this.present(); this.reveal();
+        const previous = this.matches[this.index];
+        this.index = (this.index + direction + this.matches.length) % this.matches.length;
+        this.present(previous); this.reveal();
     }
-    private present(): void {
+    private present(previous?: ContentMatch): void {
         const count = this.matches.length;
         const status = count ? `${this.index + 1} / ${count}` : this.input.value.trim() ? this.t('searchNoResults') : '0 / 0';
         if (this.status.textContent !== status) this.status.textContent = status;
         this.previous.disabled = this.next.disabled = !count;
-        this.matches.forEach((match, index) => match.marks.forEach(mark => { mark.dataset.active = String(index === this.index); }));
+        const current = this.matches[this.index];
+        if (current === previous) return;
+        previous?.marks.forEach(mark => {mark.dataset.active = 'false';});
+        current?.marks.forEach(mark => {mark.dataset.active = 'true';});
     }
     private reveal(): void {
         const mark = this.matches[this.index]?.marks[0]; if (!mark?.isConnected) return;
@@ -133,6 +168,6 @@ export class ConversationSearch {
     destroy(): void {
         this.closed = true; this.root.removeEventListener('keydown', this.keydown);
         this.observer?.disconnect();
-        clearContentHighlights(this.history); this.matches = []; this.element.remove(); this.button.remove();
+        this.clear(); this.element.remove(); this.button.remove();
     }
 }

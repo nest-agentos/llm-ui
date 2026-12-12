@@ -34,3 +34,22 @@ it('shows host recovery status without inventing execution completion or changin
     expect(view.status.textContent).toBe('需要恢复'); expect(view.time.textContent).toContain('发送于');
     expect(view.time.textContent).not.toContain('完成于'); timing.destroy(); view.destroy();
 });
+
+it('listens only for active live durations and leaves static time details untouched on every tick', () => {
+    vi.useFakeTimers();
+    const {view, timing} = setup(), added = vi.spyOn(document, 'addEventListener'), removed = vi.spyOn(document, 'removeEventListener');
+    const starts = () => added.mock.calls.filter(([name]) => name === 'visibilitychange').length;
+    const stops = () => removed.mock.calls.filter(([name]) => name === 'visibilitychange').length;
+    timing.update({...base, state: 'complete', timestamp: Date.now()});
+    timing.setActive(false); timing.setActive(true); expect(starts()).toBe(0);
+    const startedAt = Date.now() - 1000;
+    timing.update({...base, timing: {startedAt}});
+    const detail = view.timeDetails.firstChild;
+    timing.update({...base, revision: 1, timing: {startedAt}});
+    vi.advanceTimersByTime(2000);
+    expect(starts()).toBe(1); expect(view.timeDetails.firstChild).toBe(detail); expect(view.status.textContent).toContain('3 秒');
+    timing.setActive(false); expect(stops()).toBe(1);
+    timing.setActive(true); timing.update({...base, state: 'complete'});
+    expect(starts()).toBe(2); expect(stops()).toBe(2);
+    timing.destroy(); view.destroy(); expect(vi.getTimerCount()).toBe(0);
+});

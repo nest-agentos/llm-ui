@@ -1,4 +1,4 @@
-import { TimerManager } from './timers';
+import {EventCleanup} from './events';
 
 export interface ScrollControllerCallbacks {
     onUserScrolledUp?: () => void;
@@ -6,41 +6,35 @@ export interface ScrollControllerCallbacks {
     onScroll?: () => void;
 }
 
+const BOTTOM_THRESHOLD = 150;
+const PROGRAMMATIC_SCROLL_WINDOW = 300;
+
 export class ScrollController {
     private shouldAutoScroll = true;
     private _isStreamingMode = false;
     private _isUserScrolledUp = false;
     private lastScrollHeight = 0;
-    private lastClientHeight = 0;
+    private lastClientHeight: number;
     private viewportObserver?: ResizeObserver;
-    private scrollLockUntil = 0;
-
-    private scrollFrameId: number | null = null;
-    private timers = new TimerManager();
-
-    private readonly threshold = 150;
+    private readonly events = new EventCleanup();
+    private scrollFrameId?: number;
+    private targetTop = false;
+    private programmaticUntil = 0;
     private active = true;
     private destroyed = false;
 
-    private isProgrammaticScroll = false;
-    private programmaticScrollTimer: ReturnType<typeof setTimeout> | null = null;
-    private readonly PROGRAMMATIC_SCROLL_WINDOW = 300;
-
-    private callbacks: ScrollControllerCallbacks;
-
     constructor(
-        private container: HTMLElement,
-        callbacks?: ScrollControllerCallbacks,
+        private readonly container: HTMLElement,
+        private readonly callbacks: ScrollControllerCallbacks = {},
     ) {
-        this.callbacks = callbacks || {};
         this.lastClientHeight = container.clientHeight;
         if (typeof ResizeObserver !== 'undefined') {
             this.viewportObserver = new ResizeObserver(() => this.handleViewportResize());
             this.viewportObserver.observe(container);
         }
-        this.container.addEventListener('scroll', this.handleScroll, { passive: true });
+        this.events.add(container, 'scroll', this.handleScroll, {passive: true});
         for (const type of ['wheel', 'touchstart', 'pointerdown'])
-            this.container.addEventListener(type, this.beginUserScroll, {passive: true});
+            this.events.add(container, type, this.beginUserScroll, {passive: true});
     }
 
     get isStreamingMode(): boolean {
@@ -53,69 +47,52 @@ export class ScrollController {
 
     private handleScroll = (): void => {
         if (!this.active || this.destroyed) return;
-        if (this.container.clientHeight !== this.lastClientHeight) { this.handleViewportResize(); return; }
+        const height = this.container.clientHeight;
+        if (height !== this.lastClientHeight) {this.handleViewportResize(height); return;}
+        if (performance.now() < this.programmaticUntil) return;
 
-        if (this.isProgrammaticScroll) return;
-
-        const { scrollTop, scrollHeight, clientHeight } = this.container;
-        const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
-
+        this.cancelScrollFrame();
         const wasScrolledUp = this._isUserScrolledUp;
-        const isNearBottom = distanceFromBottom < this.threshold;
-
-        this._isUserScrolledUp = !isNearBottom;
-
-        this.notifyTransition(wasScrolledUp);
-
-        if (this._isStreamingMode) {
-            this.shouldAutoScroll = !this._isUserScrolledUp;
-        } else {
-            if (Date.now() < this.scrollLockUntil) return;
-            this.shouldAutoScroll = isNearBottom;
-        }
-
+        this.syncPosition(height);
+        if (!wasScrolledUp && this._isUserScrolledUp) this.callbacks.onUserScrolledUp?.();
+        else if (wasScrolledUp && !this._isUserScrolledUp) this.callbacks.onUserScrolledDown?.();
         this.callbacks.onScroll?.();
     };
 
-    private notifyTransition(wasScrolledUp: boolean): void {
-        if (!wasScrolledUp && this._isUserScrolledUp) this.callbacks.onUserScrolledUp?.();
-        else if (wasScrolledUp && !this._isUserScrolledUp) this.callbacks.onUserScrolledDown?.();
+    private syncPosition(height: number): void {
+        const {scrollTop, scrollHeight} = this.container;
+        this.shouldAutoScroll = scrollHeight - scrollTop - height < BOTTOM_THRESHOLD;
+        this._isUserScrolledUp = !this.shouldAutoScroll;
+        this.lastScrollHeight = scrollHeight;
     }
 
-    private beginUserScroll = (): void => {this.isProgrammaticScroll = false; this.scrollLockUntil = 0;};
+    private beginUserScroll = (): void => {
+        this.programmaticUntil = 0;
+        this.cancelScrollFrame();
+    };
 
-    private handleViewportResize(): void {
+    private handleViewportResize(measured?: number): void {
         if (!this.active || this.destroyed) return;
-        const height = this.container.clientHeight;
+        const height = measured ?? this.container.clientHeight;
         if (height === this.lastClientHeight) return;
         this.lastClientHeight = height;
         if (!height || !this.shouldAutoScroll) return;
-        this.markProgrammaticScroll();
-        this.container.scrollTop = this.container.scrollHeight - height;
+        this.moveTo(this.container.scrollHeight - height);
     }
 
     handleContentResize(): void {
-        if (!this.active || this.destroyed || !this.shouldAutoScroll) return;
-
-        const scrollHeight = this.container.scrollHeight;
-        const clientHeight = this.container.clientHeight;
-        const targetTop = scrollHeight - clientHeight;
-
-        if (scrollHeight === this.lastScrollHeight) return;
-        this.lastScrollHeight = scrollHeight;
-
-        if (Math.abs(this.container.scrollTop - targetTop) < 2) return;
-
-        this.markProgrammaticScroll();
-        this.container.scrollTop = targetTop;
+        if (!this.active || this.destroyed || !this.shouldAutoScroll || this.scrollFrameId !== undefined) return;
+        const height = this.container.scrollHeight;
+        if (height === this.lastScrollHeight) return;
+        this.lastScrollHeight = height;
+        const top = height - this.container.clientHeight;
+        if (Math.abs(this.container.scrollTop - top) >= 2) this.moveTo(top);
     }
 
     pauseAutoScroll(): void {
         this.shouldAutoScroll = false;
         this._isUserScrolledUp = true;
-        this.isProgrammaticScroll = false;
-        this.scrollLockUntil = 0;
-        this.cancelScrollFrame();
+        this.beginUserScroll();
     }
 
     forceScrollToTop(): void {
@@ -138,79 +115,54 @@ export class ScrollController {
 
     private queueScroll(top: boolean): void {
         if (!this.active || this.destroyed) return;
-        this.cancelScrollFrame(); this.markProgrammaticScroll();
-        this.scrollFrameId = this.timers.requestAnimationFrame(() => {
-            this.scrollFrameId = null;
-            this.container.scrollTop = top ? 0 : this.container.scrollHeight;
-            this.lastScrollHeight = this.container.scrollHeight;
-            this.scrollLockUntil = Date.now() + 100;
-        });
+        this.targetTop = top;
+        if (this.scrollFrameId !== undefined) return;
+        this.scrollFrameId = requestAnimationFrame(this.applyScroll);
+    }
+
+    private applyScroll = (): void => {
+        this.scrollFrameId = undefined;
+        this.lastScrollHeight = this.container.scrollHeight;
+        this.moveTo(this.targetTop ? 0 : this.lastScrollHeight);
+    };
+
+    private moveTo(top: number): void {
+        this.programmaticUntil = performance.now() + PROGRAMMATIC_SCROLL_WINDOW;
+        this.container.scrollTop = top;
     }
 
     private cancelScrollFrame(): void {
-        if (this.scrollFrameId === null) return;
-        this.timers.cancelAnimationFrame(this.scrollFrameId); this.scrollFrameId = null;
-    }
-
-    private markProgrammaticScroll(): void {
-        this.isProgrammaticScroll = true;
-
-        if (this.programmaticScrollTimer !== null) {
-            this.timers.clearTimeout(this.programmaticScrollTimer);
-        }
-
-        this.programmaticScrollTimer = this.timers.setTimeout(() => {
-            this.isProgrammaticScroll = false;
-            this.programmaticScrollTimer = null;
-        }, this.PROGRAMMATIC_SCROLL_WINDOW);
+        if (this.scrollFrameId === undefined) return;
+        cancelAnimationFrame(this.scrollFrameId);
+        this.scrollFrameId = undefined;
     }
 
     enterStreamingMode(): void {
         if (this.destroyed || this._isStreamingMode) return;
-
-        if (this.scrollFrameId !== null) {
+        if (this.scrollFrameId !== undefined) {
             this.cancelScrollFrame();
-            this.container.scrollTop = this.container.scrollHeight;
-            this.lastScrollHeight = this.container.scrollHeight;
+            this.applyScroll();
         }
-
         this._isStreamingMode = true;
-
-        const { scrollTop, scrollHeight, clientHeight } = this.container;
-        const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
-        const isNearBottom = distanceFromBottom < this.threshold;
-
-        this.shouldAutoScroll = isNearBottom;
-        this._isUserScrolledUp = !isNearBottom;
-        this.lastScrollHeight = this.container.scrollHeight;
+        this.syncPosition(this.container.clientHeight);
     }
 
     exitStreamingMode(): void {
-        if (!this._isStreamingMode) return;
         this._isStreamingMode = false;
     }
 
     setActive(active: boolean): void {
         if (this.destroyed) return;
         this.active = active;
-        if (!active && this.scrollFrameId !== null) {
-            this.cancelScrollFrame();
-        }
-        if (active) {this.handleViewportResize(); this.handleContentResize();}
+        if (!active) this.beginUserScroll();
+        else {this.handleViewportResize(); this.handleContentResize();}
     }
 
     destroy(): void {
         if (this.destroyed) return;
         this.destroyed = true;
         this.viewportObserver?.disconnect();
-        this.container.removeEventListener('scroll', this.handleScroll);
-        for (const type of ['wheel', 'touchstart', 'pointerdown'])
-            this.container.removeEventListener(type, this.beginUserScroll);
-
-        if (this.scrollFrameId !== null) {
-            this.cancelScrollFrame();
-        }
-
-        this.timers.destroy();
+        this.events.cleanup();
+        this.cancelScrollFrame();
     }
 }

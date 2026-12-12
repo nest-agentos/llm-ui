@@ -177,3 +177,40 @@ it.each(['accepted', 'rejected', 'unknown'] as const)('does not rerun when persi
     await vi.waitFor(() => expect(operations.getSnapshot()[0]?.status).toBe(status));
     expect(run).not.toHaveBeenCalled();
 });
+
+it('keeps graph gestures, focused controls and reconciliation rows stable during execution bursts', async () => {
+    const updateNode = vi.fn(async (_target, _change, context) => ({status: 'accepted' as const, operationId: context.operationId}));
+    const host = fixture({updateNode, run: vi.fn()}), view = await host.open();
+    const {nodes, edges} = host.source.getSnapshot();
+    const execution = {executionRef: 'task', state: 'running' as const, nodes: {node: {state: 'running'}}};
+    host.publish({execution});
+    const title = host.host.querySelector<HTMLButtonElement>('[data-graph-heading]')!;
+    const output = host.host.querySelector('.llm-flow__output')!;
+    const pointer = (target: EventTarget, type: string, x: number) =>
+        target.dispatchEvent(new MouseEvent(type, {bubbles: true, button: 0, clientX: x}));
+    title.focus(); title.click(); pointer(title, 'pointerdown', 0); pointer(window, 'pointermove', 20);
+    const observer = new MutationObserver(() => {});
+    observer.observe(host.host, {childList: true, attributes: true, subtree: true});
+    for (let i = 0; i < 500; i++) host.publish({nodes: [...nodes], edges: [...edges], execution: {...execution, output: i}});
+    expect(observer.takeRecords().filter(record => record.target !== output)).toHaveLength(0);
+    observer.disconnect(); expect(document.activeElement).toBe(title); expect(output.textContent).toContain('499');
+    host.publish({execution: {...execution, nodes: {node: {state: 'succeeded'}}}});
+    expect(host.host.querySelector('.dag-node__state')?.textContent).toBe('succeeded');
+    pointer(window, 'pointerup', 20); await vi.waitFor(() => expect(updateNode).toHaveBeenCalledOnce());
+    expect(updateNode.mock.calls[0].slice(0, 2)).toEqual([{nodeId: 'node', expectedRevision: 4}, {position: {x: 40, y: 30}}]);
+    host.publish({execution: undefined}); expect(host.host.querySelector('.dag-node__state')).toBeNull();
+    view.selectNode('node'); expect(host.host.querySelector('[data-graph-heading]')).toBe(title);
+});
+
+it('pauses snapshot reads while inactive and restores the latest graph and ledger together', async () => {
+    const host = fixture(), read = vi.spyOn(host.source, 'getSnapshot'), view = await host.open();
+    const [node] = read.mock.results[0].value.nodes;
+    view.setActive(true); view.setActive(false);
+    host.publish({nodes: [{...node, name: 'Updated', revision: 5}]});
+    await host.operations.register({context: {viewId: 'binding', operationId: 'save'}, conversationId: 'flow',
+        kind: 'flow.save', input: 9, status: 'unknown', message: 'Pending save'});
+    expect(read).toHaveBeenCalledOnce(); expect(host.host.textContent).not.toContain('Pending save');
+    view.setActive(true);
+    expect(read).toHaveBeenCalledTimes(2); expect(host.host.textContent).toContain('Pending save');
+    expect(host.host.querySelector('[data-graph-heading]')?.textContent).toBe('Updated');
+});

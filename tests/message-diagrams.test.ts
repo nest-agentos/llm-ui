@@ -48,3 +48,19 @@ it.each([
         await view.destroy();
     }
 });
+
+it('does not serialize a collapsed JSON payload even when newer snapshots arrive', async () => {
+    const value = {get data() {read(); return 'payload';}}, read = vi.fn();
+    const view = new PartView({}, key => key, () => {}, new DisclosureController(document.body));
+    document.body.append(view.element);
+    const context = {snapshot: {conversationId: 'chat'}, message: {id: 'row', state: 'complete'}} as RenderContext;
+    try {
+        for (let i = 0; i < 100; i++) view.update({id: 'raw', kind: 'json', label: 'Revision ' + i, value}, context);
+        await view.whenRendered();
+        expect(read).not.toHaveBeenCalled();
+        expect(view.element.querySelector('summary')!.textContent).toBe('Revision 99');
+        const details = view.element.querySelector('details')!;
+        details.open = true; details.dispatchEvent(new Event('toggle'));
+        expect(read).toHaveBeenCalledOnce(); expect(details.textContent).toContain('payload');
+    } finally {await view.destroy();}
+});

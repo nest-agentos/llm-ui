@@ -1,4 +1,4 @@
-import {button, element, presentButton} from './dom';
+import {element, presentButton} from './dom';
 import type {Translate} from './i18n';
 
 /** Attachment actions remain in the disclosure; compact mode exposes only its count and state. */
@@ -11,18 +11,28 @@ export class ComposerAttachments {
     private readonly media = typeof matchMedia === 'function' ? matchMedia('(max-width: 768px)') : undefined;
     private readonly resize = () => {this.element.open = !this.media?.matches;};
     constructor(list: HTMLElement, private readonly t: Translate, present?: (button: HTMLButtonElement, action: string) => void) {
-        this.control = presentButton(button(t('attachments'), () => {}), 'attachments', present);
+        this.control = element('button', undefined, t('attachments')); this.control.type = 'button';
+        presentButton(this.control, 'attachments', present);
         this.control.append(this.count); this.summary.append(this.control); this.element.append(this.summary, list);
         this.control.onclick = event => {event.preventDefault(); this.element.open = !this.element.open;};
         this.element.ontoggle = () => this.control.setAttribute('aria-expanded', String(this.element.open));
         this.resize(); this.update(0, false, false);
     }
     update(count: number, uploading: boolean, failed: boolean): void {
-        if (count && !this.listening) {this.media?.addEventListener('change', this.resize); this.listening = true;}
-        this.element.hidden = count === 0; this.count.textContent = `${count}${failed ? '!' : uploading ? '…' : ''}`;
-        this.element.dataset.state = failed ? 'failed' : uploading ? 'uploading' : 'ready';
+        const state = failed ? 'failed' : uploading ? 'uploading' : 'ready';
+        const text = `${count}${failed ? '!' : uploading ? '…' : ''}`;
+        if (this.count.textContent === text) return;
+        this.observe(count > 0);
+        this.element.hidden = count === 0; this.count.textContent = text;
+        this.element.dataset.state = state;
         const label = `${this.t('attachments')} (${count})${failed ? ` · ${this.t('failed')}` : uploading ? ` · ${this.t('upload')}` : ''}`;
         this.control.title = label; this.control.setAttribute('aria-label', label); this.control.setAttribute('aria-expanded', String(this.element.open));
     }
-    destroy(): void {this.media?.removeEventListener('change', this.resize); this.element.remove();}
+    private observe(active: boolean): void {
+        if (active === this.listening) return;
+        this.listening = active;
+        if (active) {this.resize(); this.media?.addEventListener('change', this.resize);}
+        else this.media?.removeEventListener('change', this.resize);
+    }
+    destroy(): void {this.observe(false); this.element.remove();}
 }

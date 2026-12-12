@@ -15,7 +15,8 @@ export class PartView {
     private tail = Promise.resolve();
     private pending?: { part: MessagePart; context: RenderContext };
     private draining = false;
-    private lastKey?: string;
+    private last?: MessagePart;
+    private streaming = false;
     private content?: HTMLElement;
     private json?: {details: HTMLDetailsElement; summary: HTMLElement; content: HTMLElement; part: Extract<MessagePart, {kind: 'json'}>};
     private tool?: {details: HTMLDetailsElement; label: HTMLElement; state: HTMLElement; content: HTMLElement};
@@ -26,8 +27,7 @@ export class PartView {
     whenRendered(): Promise<void> {return this.tail;}
     update(part: MessagePart, context: RenderContext): void {
         if (this.abort.signal.aborted) return;
-        const key = partRenderKey(part, context);
-        if (key !== undefined && key === this.lastKey && !this.pending) return;
+        if (!this.draining && this.matches(part, context)) return;
         this.pending = { part, context };
         if (this.draining) return;
         this.draining = true;
@@ -38,14 +38,16 @@ export class PartView {
             while (this.pending && !this.abort.signal.aborted) {
                 const next = this.pending;
                 this.pending = undefined;
-                const key = partRenderKey(next.part, next.context);
-                if (key !== undefined && key === this.lastKey) continue;
+                if (this.matches(next.part, next.context)) continue;
                 try {
                     await this.render(next.part, next.context);
-                    if (!this.abort.signal.aborted) { this.lastKey = key; this.rendered(); }
+                    if (this.abort.signal.aborted) return;
+                    this.last = next.part;
+                    this.streaming = next.context.message.state === 'streaming';
+                    this.rendered();
                 } catch (error) {
                     if (this.abort.signal.aborted) return;
-                    this.lastKey = undefined;
+                    this.last = undefined;
                     this.element.textContent = errorText(error); this.options.onError?.(error);
                     this.rendered();
                 }
@@ -53,6 +55,16 @@ export class PartView {
         } finally {
             this.draining = false;
         }
+    }
+    private matches(part: MessagePart, context: RenderContext): boolean {
+        const last = this.last;
+        if (!last || part.kind === 'extension') return false;
+        if ((part.kind === 'markdown' || part.kind === 'reasoning') && part.kind === last.kind)
+            return this.streaming === (context.message.state === 'streaming') && part.text === last.text
+                && part.disclosureLabel === last.disclosureLabel;
+        if (part.kind === 'tool' && last.kind === 'tool')
+            return part.name === last.name && part.summary === last.summary && part.state === last.state && part.detail === last.detail;
+        return part === last;
     }
     private async render(part: MessagePart, context: RenderContext): Promise<void> {
         this.element.dataset.kind = part.kind;
@@ -135,12 +147,4 @@ export class PartView {
             try { this.markdown?.destroy(); } finally { await this.extension?.destroy(); }
         });
     }
-}
-
-function partRenderKey(part: MessagePart, context: RenderContext): string | undefined {
-    if (part.kind === 'extension') return undefined;
-    if (part.kind === 'markdown' || part.kind === 'reasoning') {
-        return JSON.stringify([part, context.message.state === 'streaming']);
-    }
-    return JSON.stringify(part);
 }

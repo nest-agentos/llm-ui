@@ -1,4 +1,4 @@
-import {formatDateTime,mountTitleBar as mountSharedTitleBar} from '@nestos/ui-common';
+import {mountTitleBar as mountSharedTitleBar} from '@nestos/ui-common';
 import {ToolOutputGroups} from './tool-groups';
 import {ChatOcr} from './ocr';
 import {bindChatScrollRouting} from './chat-scroll-routing';
@@ -14,13 +14,14 @@ import { DraftWriter } from './draft';
 import { button, presentButton, disposeAll, element, errorText } from './dom';
 import { InteractionCard } from './interactions';
 import { translator } from './i18n';
+import {changesLayout, needsUpdate, promptText, updateRow, type HistoryRow} from './chat-history';
 import { MessageView } from './message';
 import { FlowFeature } from './flow-feature';
 import { ConversationSearch } from './search';
 import {diagnoseOperation} from './diagnostics';
 import {ExecutionStatus} from './execution-status';
 import {registerOperation, settleOperation} from './operation-journal';
-import {getOperationCallInput} from './submission-input';
+import {ChatOperations, responseIndex, submissionRecord, unresolved, visibleRecords} from './chat-operations';
 import {ScrollController} from './scroll';
 import {PromptNavigator} from './prompt-navigation';
 import {ComposerHistory} from './composer-history';
@@ -54,6 +55,7 @@ export class ChatController implements ChatView {
     private readonly promptsButton: HTMLButtonElement;
     private readonly operationStatus = element('div', 'llm-chat__operations');
     private readonly earlier: HTMLButtonElement;
+    private refresh!: HTMLButtonElement;
     private readonly cancel: HTMLButtonElement;
     private readonly composer: Composer;
     private writer: DraftWriter;
@@ -64,7 +66,9 @@ export class ChatController implements ChatView {
     private draftViews?: Set<string>;
     private readonly flow: FlowFeature;
     private readonly search: ConversationSearch;
-    private readonly rows = new Map<string, { view: MessageView; message: ChatMessage; permissions: string }>();
+    private readonly rows = new Map<string, HistoryRow>();
+    private permissions?: string;
+    private hasEarlier?: boolean;
     private readonly cards = new Map<string, InteractionCard>();
     private readonly disposers: (() => void | Promise<void>)[] = [];
     private readonly retiring = new Set<Promise<void>>();
@@ -90,7 +94,7 @@ export class ChatController implements ChatView {
     private earlierError = '';
     private registering?: string;
     private preparing?: symbol;
-    private acceptedPlugins = new Set<string>();
+    private acceptedDrafts = new Map<string, 'restored' | 'consumed'>();
     private disposed?: Promise<void>;
     constructor(private readonly container: HTMLElement, private options: ChatOptions) {
         this.lifetime = new BindingLifetime(options);
@@ -98,14 +102,15 @@ export class ChatController implements ChatView {
         this.t = translator(options.locale, options.translate);
         this.toolGroups = new ToolOutputGroups(this.history, this.t, this.disclosure, this.options.locale);
         this.executionStatus = new ExecutionStatus(this.status, this.t);
-        this.disposers.push(() => this.executionStatus.destroy());
         this.writer = new DraftWriter(options.saveDraft, error => this.report(error));
         this.flow = new FlowFeature(this.t('flow'), options.flow, error => this.report(error));
         this.search = new ConversationSearch(this.root, this.history, this.t, id => {this.scroll.pauseAutoScroll(); this.rows.get(id)?.view.reveal();});
         this.ocr = new ChatOcr(this, options);
         this.composer = new Composer(this.composerOptions(options), this.t, draft => {
-            this.writer.changed(draft);
-            try { this.options.onDraftChange?.(draft); } catch (error) { this.report(error); }
+            if (draft) {
+                this.writer.changed(draft);
+                try { this.options.onDraftChange?.(draft); } catch (error) { this.report(error); }
+            }
             if (this.snapshot && !this.closed) this.updateAvailability();
         }, () => {const binding = this.options; void this.submit().catch(error => {
             if (this.options === binding || (error as {viewId?: string})?.viewId === this.snapshot?.viewId) this.report(error);
@@ -226,7 +231,7 @@ export class ChatController implements ChatView {
         if (draft) {this.draftViews = new Set([snapshot.viewId]); this.preparing = undefined;} else this.draftViews?.add(snapshot.viewId);
         this.confirming = new Set(); this.inFlight.clear(); this.registering = undefined;
         for (const abort of this.reads) abort.abort(); this.reads.clear(); this.reading = false; this.earlierError = '';
-        this.contentList.configureSelection(); this.contentList.sync([]);
+        this.contentList.configureSelection(); this.contentList.sync([]); this.navigation.update([]);
         this.navigation.close(false); this.composerHistory?.close(); this.savedPrompts?.close(); this.search.setActive(false);
         const rows = [...this.rows.values()]; for (const row of rows) row.view.element.remove(); this.rows.clear();
         for (const card of this.cards.values()) card.destroy(); this.cards.clear();
@@ -234,7 +239,7 @@ export class ChatController implements ChatView {
             ...rows.map(row => () => row.view.destroy()), () => disclosure.destroy(), () => previousLifetime.release()], operationId, started);
         this.ocr.destroy(); this.ocr = new ChatOcr(this, options); this.ocr.setActive(this.active);
         this.composer.replaceBinding(this.composerOptions(options), draft); this.writer.changed(this.composer.getDraft()); observation.activate();
-        this.acceptedPlugins = this.acceptedOperationIds(); this.composer.initializePlugins();
+        this.restoreAcceptedDrafts(); this.composer.initializePlugins();
         this.headerSlot = options.mountHeader?.(this.header, this.headerContext());
         this.slot = options.mountToolbar?.(this.toolbar, {snapshot, view: this});
         this.startSlot = mountChatSlot(this.composer.start, options.mountComposerStart, {snapshot, view: this});
@@ -264,7 +269,7 @@ export class ChatController implements ChatView {
         this.disposers.push(bindChatScrollRouting(this.root, this.history, () => this.active && !this.closed, () => this.scroll.pauseAutoScroll()));
         this.disposers.push(() => this.scroll.destroy());
         this.observation = this.observe(this.options); this.observation.activate();
-        this.acceptedPlugins = this.acceptedOperationIds(); this.composer.initializePlugins();
+        this.restoreAcceptedDrafts(); this.composer.initializePlugins();
         this.changed();
         this.headerSlot = this.options.mountHeader?.(this.header, this.headerContext());
         this.slot = this.options.mountToolbar?.(this.toolbar, { snapshot: this.snapshot, view: this });
@@ -281,7 +286,7 @@ export class ChatController implements ChatView {
         return presentButton(button(this.t(action), run), action, this.options.presentButton);
     }
     private layout(): void {
-        const refresh = this.iconButton('refresh', () => {
+        const refresh = this.refresh = this.iconButton('refresh', () => {
             this.headerMenu.open = false;
             const binding = this.options; void binding.source.refresh?.().catch(error => {if (binding === this.options) this.report(error);});
         }); refresh.hidden = !this.options.source.refresh;
@@ -314,23 +319,14 @@ export class ChatController implements ChatView {
         if (snapshot.viewId !== this.binding.viewId || snapshot.conversationId !== this.binding.conversationId) return;
         if (this.snapshot && snapshot.revision < this.snapshot.revision) return;
         this.snapshot = snapshot;
-        this.confirmMessages(); this.operationChanged();
+        this.operationChanged();
     }
-    private confirmMessages(): void {
-        const records = this.records();
-        const receipts: OperationReceipt[] = [...this.snapshot.operationReceipts ?? []];
-        for (const message of this.snapshot.messages) {
-            if (message.role !== 'user' || message.acceptance !== 'confirmed' || !message.submissionId) continue;
-            if (records.some(item => submissionRecord(item) && item.context.operationId === message.submissionId))
-                receipts.push({status: 'accepted', operationId: message.submissionId, observedUserMessageId: message.id});
-        }
-        for (const receipt of receipts) {
-            const record = records.find(item => item.context.operationId === receipt.operationId);
-            if (!record || this.confirming.has(receipt.operationId)) continue;
-            const enrich = record.status === 'accepted' && receipt.status === 'accepted'
-                && !record.observedUserMessageId && !!receipt.observedUserMessageId;
-            if (!unresolved(record) && !enrich) continue;
-            const id = receipt.operationId, confirming = this.confirming, binding = this.options; confirming.add(id);
+    private confirmMessages(operations: ChatOperations): void {
+        const confirming = this.confirming, binding = this.options;
+        for (const [record, receipt] of operations.confirmations()) {
+            const id = receipt.operationId;
+            if (confirming.has(id)) continue;
+            confirming.add(id);
             void settleOperation(binding, receipt, record.kind)
                 .catch(error => {if (binding === this.options) this.report(error);}).finally(() => confirming.delete(id));
         }
@@ -345,95 +341,114 @@ export class ChatController implements ChatView {
     }
     private operationChanged(): void {
         if (this.closed || !this.snapshot) return;
-        this.confirmMessages();
-        for (const record of this.records()) if ((record.kind === 'send' || record.kind === 'command') && record.status === 'accepted' && record.draft
-            && (!this.draftViews || this.draftViews.has(record.context.viewId) || !!record.draft.scopeId && record.draft.scopeId === this.composer.getDraft().scopeId))
-        {
+        const snapshot = this.snapshot, operations = new ChatOperations(snapshot, this.records());
+        this.confirmMessages(operations);
+        this.consumeDrafts(operations.records);
+        if (!this.closed && this.active && !this.replacing && this.snapshot === snapshot) this.render(operations);
+    }
+    private consumeDrafts(records: readonly OperationRecord[]): void {
+        for (const record of records) {
+            if (record.status !== 'accepted' || !record.draft || (record.kind !== 'send' && record.kind !== 'command')) continue;
+            const id = record.context.operationId, previous = this.acceptedDrafts.get(id);
+            if (previous === 'consumed') continue;
+            this.acceptedDrafts.set(id, 'consumed');
             this.composer.accept(record.draft);
-            if (!this.acceptedPlugins.has(record.context.operationId)) {
-                this.acceptedPlugins.add(record.context.operationId);
+            if (!previous) {
                 try {this.composer.afterSend(record.draft);} catch (error) {this.report(error);}
             }
         }
-        if (this.active && !this.replacing) this.render();
     }
-    private acceptedOperationIds(): Set<string> {
-        return new Set(this.options.operations.getSnapshot().filter(record => record.status === 'accepted').map(record => record.context.operationId));
+    private restoreAcceptedDrafts(): void {
+        this.acceptedDrafts.clear();
+        for (const record of this.options.operations.getSnapshot()) {
+            if (record.status === 'accepted' && record.draft) this.acceptedDrafts.set(record.context.operationId, 'restored');
+        }
     }
-    private render(): void {
-        if (this.heading.textContent !== this.snapshot.title) this.heading.textContent = this.snapshot.title;
-        this.defaultTitleBar?.update({title: this.snapshot.title});
+    private render(operations: ChatOperations): void {
+        if (this.heading.textContent !== this.snapshot.title || this.heading.title !== this.snapshot.title) {
+            this.heading.textContent = this.snapshot.title;
+            this.defaultTitleBar?.update({title: this.snapshot.title});
+        }
         this.executionStatus.update(this.snapshot, this.active);
-        this.renderHistory(); this.renderInteractions(); this.renderOperations(); this.updateAvailability();
+        const visible = visibleRecords(operations.records);
+        this.renderHistory(operations.messages(visible, this.t));
+        this.renderInteractions(operations.records);
+        this.renderOperations(visible); this.updateAvailability(operations.records);
         try { this.startSlot?.update?.({snapshot: this.snapshot, view: this}); this.composerSlot?.update?.({snapshot: this.snapshot, view: this}); this.headerSlot?.update?.(this.headerContext()); this.slot?.update?.({ snapshot: this.snapshot, view: this }); } catch (error) { this.options.onError?.(error); }
     }
-    private updateAvailability(): void {
+    private updateAvailability(records = this.records()): void {
         const localCommand = !!this.composer.getLocalPromptCommand();
-        this.composer.update(this.snapshot, !this.replacing && !this.preparing && !this.registering && (localCommand || (this.snapshot.commands !== undefined && isCommandInput(this.composer.getDraft().text) ? this.can('command')
-            : this.can('send') && !this.records().some(record => submissionRecord(record) && unresolved(record)))), localCommand);
-        this.cancel.hidden = !this.can('cancel') || !this.snapshot.executionRef;
-        this.cancel.disabled = this.records().some(record => record.kind === 'cancel'
+        const ready = !this.replacing && !this.preparing && !this.registering;
+        this.composer.update(this.snapshot, ready && (localCommand || this.canSubmit(records)), localCommand);
+        const cancelHidden = !this.can('cancel') || !this.snapshot.executionRef;
+        const cancelDisabled = records.some(record => record.kind === 'cancel'
             && record.input === this.snapshot.executionRef && unresolved(record));
-        this.earlier.hidden = !this.snapshot.hasEarlier || !this.options.actions.loadEarlier;
-        this.earlier.disabled = this.reading || this.replacing;
-        const refresh = this.header.querySelector<HTMLButtonElement>('[data-chat-action="refresh"]');
-        if (refresh) refresh.hidden = !this.options.source.refresh;
+        updateButton(this.cancel, cancelHidden, cancelDisabled);
+        updateButton(this.earlier, !this.snapshot.hasEarlier || !this.options.actions.loadEarlier, this.reading || this.replacing);
+        if (this.refresh.hidden !== !this.options.source.refresh) this.refresh.hidden = !this.options.source.refresh;
     }
-    private renderHistory(): void {
-        const records = this.records().filter(submissionRecord);
-        const previews = new Map(this.snapshot.operationMessages?.map(item => [item.operationId, item.message]));
-        const messages = this.snapshot.messages.filter(message => !(message.role === 'user' && message.acceptance === 'optimistic'
-            && records.some(record => record.context.operationId === message.submissionId)));
-        const temporary = this.visibleRecords().filter(submissionRecord).filter(record => !record.observedUserMessageId && !messages.some(message => message.role === 'user'
-            && message.acceptance === 'confirmed' && message.submissionId === record.context.operationId)).flatMap(record => {
-                if (record.status !== 'accepted' || !previews.has(record.context.operationId)) return [temporaryMessage(record, this.t('arguments'), this.t(record.status === 'submitting' ? 'pending' : record.status))];
-                const message = previews.get(record.context.operationId); return message ? [message] : [];
-            });
-        this.syncMessages([...messages, ...temporary]);
-        this.navigation.update(this.contentList.getOutline().map(item => ({id: item.id, name: item.label,
-            text: this.rows.get(item.id)!.message.parts.flatMap(part => part.kind === 'markdown' ? [part.text] : []).join(' ')})));
+    private canSubmit(records: readonly OperationRecord[]): boolean {
+        if (this.snapshot.commands !== undefined && isCommandInput(this.composer.getDraft().text)) return this.can('command');
+        return this.can('send') && !records.some(record => submissionRecord(record) && unresolved(record));
+    }
+    private renderHistory(messages: readonly ChatMessage[]): void {
+        const reordered = messages.length !== this.rows.size || messages.some((m, i) => this.rows.get(m.id)?.index !== i);
+        if (reordered) this.removeMissingRows(messages);
+        let layout = reordered, outline = reordered, changed = reordered;
+        const permissions = this.snapshot.allowed.join(',');
+        messages.forEach((message, index) => {
+            const previous = this.rows.get(message.id);
+            if (previous && !needsUpdate(previous.message, message)) {
+                previous.index = index;
+                this.refreshActions(previous, message, permissions);
+                return;
+            }
+            const view = previous?.view ?? this.createMessageView(message.id);
+            const row = updateRow(view, index, message, this.snapshot, this.t, this.options.locale);
+            this.rows.set(message.id, row);
+            if (previous && previous.message.parts.some((part, i) => part.id !== message.parts[i]?.id)) this.search.refresh(message.id);
+            changed = true;
+            layout ||= !previous || changesLayout(previous.group, row.group);
+            outline ||= message.role === 'user' || previous?.message.role === 'user';
+        });
+        this.permissions = permissions;
+        if (layout) this.toolGroups.sync(messages.map(message => this.rows.get(message.id)!.group), this.snapshot.conversationId);
+        if (outline) this.syncOutline(messages);
+        if (layout) this.search.refresh();
+        if (changed) this.follow();
+        if (outline || this.hasEarlier !== this.snapshot.hasEarlier) this.composerHistory?.update();
+        this.hasEarlier = this.snapshot.hasEarlier;
         this.updateEarlierNavigation();
-        this.composerHistory?.update();
     }
-    private syncMessages(messages: readonly ChatMessage[]): void {
+    private removeMissingRows(messages: readonly ChatMessage[]): void {
         const ids = new Set(messages.map(message => message.id));
         for (const [id, row] of this.rows) if (!ids.has(id)) {
             row.view.element.remove(); this.retire(row.view.destroy()); this.rows.delete(id);
         }
-        this.toolGroups.sync(messages.map(message => {
-            const reasoning = message.role === 'assistant' && message.parts.length > 0 && message.parts.every(part => part.kind === 'reasoning');
-            return {id: message.id, element: this.messageRow(message).view.element, groupId: message.toolGroupId, boundary: message.role === 'user',
-                tools: message.role === 'tool' || message.parts.length > 0 && message.parts.every(part => part.kind === 'tool')
-                    ? message.parts.filter((part): part is Extract<typeof part, {kind: 'tool'}> => part.kind === 'tool') : undefined,
-                timestamp: message.timestamp, continuation: reasoning, foldReasoning: reasoning && (message.state === 'complete' || message.state === 'streaming')};
-        }), this.snapshot.conversationId);
-        this.contentList.sync(messages.map(message => ({id: message.id, view: this.rows.get(message.id)!.view.content, outlineName: this.windowName(message)})));
-        this.follow();
-        this.search.refresh();
     }
-    private windowName(message: ChatMessage): string | undefined {
-        if (message.role !== 'user') return undefined;
-        const time = message.timing?.submittedAt ?? message.timestamp;
-        const summary = message.parts.flatMap(part => part.kind === 'markdown' ? [part.text] : []).join(' ').replace(/\s+/g, ' ').slice(0, 160);
-        return [time ? formatDateTime(new Date(time), this.options.locale) : '', summary || this.t('promptAttachment')].filter(Boolean).join(' · ');
+    private syncOutline(messages: readonly ChatMessage[]): void {
+        this.contentList.sync(messages.map(({id}) => {
+            const row = this.rows.get(id)!;
+            return {id, view: row.view.content, outlineName: row.outlineName};
+        }));
+        this.navigation.update(this.contentList.getOutline().map(item => ({id: item.id, name: item.label,
+            text: promptText(this.rows.get(item.id)!.message)})));
     }
-    private messageRow(message: ChatMessage) {
-        let row = this.rows.get(message.id);
-        const permissions = this.snapshot.allowed.join(',');
-        if (!row) {
-            const view = new MessageView(this.options, this.t, {
-                edit: (target, text) => this.edit(target, text), retry: target => this.retry(target),
-            }, () => { this.follow(); this.search.refresh(); }, this.disclosure);
-            row = { view, message, permissions }; this.rows.set(message.id, row); view.update(message, this.snapshot); view.setActive(this.active);
-        } else if (message.revision !== row.message.revision || message.state !== row.message.state || message.statusLabel !== row.message.statusLabel || message.timestamp !== row.message.timestamp || JSON.stringify(message.timing) !== JSON.stringify(row.message.timing) || permissions !== row.permissions) {
-            row.message = message; row.permissions = permissions; row.view.update(message, this.snapshot);
-        } else if (this.options.messageActions) {
+    private refreshActions(row: HistoryRow, message: ChatMessage, permissions: string): void {
+        if (this.options.messageActions || permissions !== this.permissions || message.allowed !== row.message.allowed) {
             row.view.renderActions(message, this.snapshot);
+            row.message = message;
         }
-        return row;
     }
-    private renderInteractions(): void {
-        const keys = new Set<string>();
+    private createMessageView(id: string): MessageView {
+        return new MessageView(this.options, this.t, {
+            edit: (target, text) => this.edit(target, text), retry: target => this.retry(target),
+        }, () => {this.follow(); this.search.refresh(id);}, this.disclosure);
+    }
+    private renderInteractions(records: readonly OperationRecord[]): void {
+        if (!this.cards.size && !this.snapshot.interactions.length) return;
+        const responses = responseIndex(records), keys = new Set<string>();
+        let cursor = this.requests.firstElementChild;
         for (const request of this.snapshot.interactions) {
             const key = `${request.id}:${request.revision}:${request.state}`; keys.add(key);
             let card = this.cards.get(key);
@@ -446,41 +461,43 @@ export class ChatController implements ChatView {
                 });
                 this.cards.set(key, card);
             }
-            const operation = this.records().find(record => record.kind === 'respond'
-                && typeof record.input === 'object' && record.input !== null && 'id' in record.input
-                && record.input.id === request.id && record.input.revision === request.revision && record.status !== 'rejected');
+            const operation = responses.get(request.id + ':' + request.revision);
             card.setPending(!this.can('respond') || !!request.responding || !!operation, operation ? this.t(operation.status === 'submitting' ? 'pending' : operation.status) : undefined);
-            this.requests.append(card.element);
+            if (cursor !== card.element) this.requests.insertBefore(card.element, cursor);
+            cursor = card.element.nextElementSibling;
         }
         for (const [key, card] of this.cards) if (!keys.has(key)) { card.destroy(); this.cards.delete(key); }
     }
     private can(kind: ActionName): boolean { return !!this.options.actions[kind] && this.snapshot.allowed.includes(kind); }
-    private visibleRecords(): readonly OperationRecord[] {
-        const records = this.records();
-        let accepted = -1;
-        records.forEach((record, index) => {if (submissionRecord(record) && record.status === 'accepted') accepted = index;});
-        return records.filter((record, index) => index >= accepted || record.status !== 'rejected' || !submissionRecord(record));
-    }
-    private renderOperations(): void {
-        this.operationStatus.replaceChildren();
-        const records = this.visibleRecords();
-        if (this.registering && !records.some(record => record.context.operationId === this.registering)) {
-            const row = element('p', undefined, this.t('pending')); row.setAttribute('role', 'status');
-            row.dataset.operationId = this.registering; this.operationStatus.append(row);
-        }
+    private renderOperations(records = visibleRecords(this.records())): void {
+        let index = 0;
+        if (this.registering && !records.some(record => record.context.operationId === this.registering))
+            this.operationRow(index++, this.registering, this.t('pending'));
         for (const record of records) {
             if (record.status === 'accepted') continue;
-            const row = element('p', undefined, `${this.t(record.status === 'submitting' ? 'pending' : record.status)} ${record.message ?? ''}`);
-            row.dataset.operationId = record.context.operationId;
-            if (unresolved(record) && this.options.actions.reconcile) {
-                const reconcile = button(this.t('reconcile'), () => {
-                    void this.reconcile(record.context.operationId).catch(error => this.report(error));
-                });
-                reconcile.disabled = this.reconciling.has(record.context.operationId);
-                row.append(reconcile);
-            }
-            this.operationStatus.append(row);
+            const text = this.t(record.status === 'submitting' ? 'pending' : record.status) + ' ' + (record.message ?? '');
+            this.operationRow(index++, record.context.operationId, text, !!this.options.actions.reconcile && unresolved(record));
         }
+        while (this.operationStatus.childElementCount > index) this.operationStatus.lastElementChild!.remove();
+    }
+    private operationRow(index: number, id: string, text: string, reconcile?: boolean): void {
+        let row = this.operationStatus.children.item(index) as HTMLElement | null;
+        if (!row || row.dataset.operationId !== id || row.hasAttribute('role') !== (reconcile === undefined)) {
+            const next = element('p'); next.append(document.createTextNode(text));
+            next.dataset.operationId = id;
+            if (reconcile === undefined) next.setAttribute('role', 'status');
+            if (row) row.replaceWith(next); else this.operationStatus.append(next);
+            row = next;
+        }
+        if (row.firstChild!.textContent !== text) row.firstChild!.textContent = text;
+        let control = row.firstElementChild as HTMLButtonElement | null;
+        if (!reconcile) {control?.remove(); return;}
+        if (!control) {
+            control = button(this.t('reconcile'), () => {void this.reconcile(id).catch(error => this.report(error));});
+            row.append(control);
+        }
+        const disabled = this.reconciling.has(id);
+        if (control.disabled !== disabled) control.disabled = disabled;
     }
     async submit(options?: {asMessage?: boolean}): Promise<void> {
         if (this.closed || !this.active || this.replacing || this.preparing || this.registering || this.composer.uploading) return;
@@ -562,8 +579,8 @@ export class ChatController implements ChatView {
         }
         const key = operationKey(kind, input);
         if (this.pendingTransport(key)) return;
-        if (this.records().some(record => operationKey(record.kind, record.input) === key
-            && (unresolved(record) && !(queryOperation(kind, input) && record.status === 'unknown') || kind === 'respond' && record.status === 'accepted')))
+        if (this.records().some(record => (unresolved(record) && !(queryOperation(kind, input) && record.status === 'unknown')
+            || kind === 'respond' && record.status === 'accepted') && operationKey(record.kind, record.input) === key))
             throw new Error('Operation is awaiting reconciliation or an updated request');
         if (prepared && prepared.viewId !== this.snapshot.viewId) throw Object.assign(new Error('Prepared view changed before dispatch'), {code: 'STALE_VIEW'});
         const context = prepared ? {viewId: prepared.viewId, operationId: prepared.operationId} : {viewId: this.snapshot.viewId, operationId: randomUUID()};
@@ -573,7 +590,8 @@ export class ChatController implements ChatView {
             if (this.inFlight.get(key) === context.operationId) {
                 this.inFlight.delete(key);
                 if (!this.closed && this.options.operations.getSnapshot().some(record =>
-                    record.context.operationId === context.operationId && record.status === 'submitting')) this.render();
+                    record.context.operationId === context.operationId && record.status === 'submitting') && this.active && !this.replacing)
+                    this.render(new ChatOperations(this.snapshot, this.records()));
             }
         }
     }
@@ -702,7 +720,7 @@ export class ChatController implements ChatView {
         }
     }
     private updateEarlierNavigation(): void {this.navigation.setEarlier(this.snapshot.hasEarlier && !!this.options.actions.loadEarlier, this.reading, this.earlierError);}
-    private follow(): void { if (!this.closed && this.active) this.scroll.handleContentResize(); }
+    private follow(): void { if (!this.closed && this.active) this.scroll.scrollToBottom(); }
     private report(error: unknown): void {
         if (!this.closed) this.composer.feedback.textContent = errorText(error);
         this.options.onError?.(error);
@@ -734,11 +752,23 @@ export class ChatController implements ChatView {
         this.contentList.setActive(this.active);
     }
     setActive(active: boolean): void {
-        if (this.closed) return;
-        if (this.snapshot) this.executionStatus.update(this.snapshot, active);
-        this.ocr.setActive(active); this.active = active; if (!active) {for (const read of this.reads) read.abort(); this.reads.clear(); this.reading = false;} this.composer.setActive(active); if (this.replacing) this.composer.setDictationAvailable(false); this.flow.setActive(active); this.search.setActive(active); if (active) this.changed();
-        this.contentList.setActive(active); for (const row of this.rows.values()) row.view.setActive(active);
-        this.scroll.setActive(active); if (!active) {this.headerMenu.open = false; this.navigation.close(false); this.composerHistory?.close(); this.savedPrompts?.close();}
+        if (this.closed || this.active === active) return;
+        this.active = active;
+        if (!active) {
+            if (this.snapshot) this.executionStatus.update(this.snapshot, false);
+            for (const read of this.reads) read.abort();
+            this.reads.clear(); this.reading = false;
+            this.headerMenu.open = false; this.navigation.close(false);
+            this.composerHistory?.close(); this.savedPrompts?.close();
+        }
+        this.ocr.setActive(active);
+        this.composer.setActive(active);
+        if (this.replacing) this.composer.setDictationAvailable(false);
+        this.flow.setActive(active); this.search.setActive(active);
+        if (active) this.changed();
+        this.contentList.setActive(active);
+        for (const row of this.rows.values()) row.view.setActive(active);
+        this.scroll.setActive(active);
         this.activateBinding(this.lifetime, active);
     }
     setFlowEnabled(enabled: boolean): Promise<void> { return this.flow.setEnabled(enabled); }
@@ -768,7 +798,7 @@ export class ChatController implements ChatView {
         if (recovery.version !== 1 || recovery.conversationId !== this.snapshot.conversationId)
             throw Object.assign(new Error('Recovery belongs to another conversation'), {code: 'RECOVERY_IDENTITY_MISMATCH'});
         this.captureRecovery();
-        this.composer.replaceBinding(this.composerOptions(this.options), recovery.draft); this.composer.initializePlugins();
+        this.composer.replaceBinding(this.composerOptions(this.options), recovery.draft); this.restoreAcceptedDrafts(); this.composer.initializePlugins();
         this.writer.changed(this.composer.getDraft()); this.changed();
         this.composer.textarea.setSelectionRange(recovery.selectionStart, recovery.selectionEnd, recovery.selectionDirection);
         if (recovery.focused) this.focus();
@@ -813,7 +843,10 @@ export class ChatController implements ChatView {
         return disposeAll(steps);
     }
 }
-function unresolved(record: OperationRecord): boolean { return record.status === 'submitting' || record.status === 'unknown'; }
+function updateButton(control: HTMLButtonElement, hidden: boolean, disabled: boolean): void {
+    if (control.hidden !== hidden) control.hidden = hidden;
+    if (control.disabled !== disabled) control.disabled = disabled;
+}
 function operationKey(kind: OperationRecord['kind'], input: JsonValue): string {
     if (kind === 'command' && input && typeof input === 'object' && 'target' in input) {
         const target = input.target;
@@ -824,20 +857,6 @@ function operationKey(kind: OperationRecord['kind'], input: JsonValue): string {
         if (kind === 'respond' && 'id' in input && 'revision' in input) return `respond:${input.id}:${input.revision}`;
     }
     return `${kind}:${JSON.stringify(input)}`;
-}
-function temporaryMessage(record: OperationRecord, label: string, status: string): ChatMessage {
-    const input = getOperationCallInput(record);
-    return { id: `operation:${record.context.operationId}`, revision: ['submitting', 'accepted', 'unknown', 'rejected'].indexOf(record.status),
-        role: 'user', statusLabel: record.message ? `${status} · ${record.message}` : status, state: record.status === 'rejected' ? 'failed' : 'pending', timing: {submittedAt: record.submittedAt},
-        parts: [{ id: 'text', kind: 'markdown', text: record.draft?.text ?? '' },
-            ...(input ? [{id: 'arguments', kind: 'json' as const, label, value: input.values}] : []),
-            ...(record.draft?.attachments ?? []).map(item => ({ id: item.id, kind: 'attachment' as const, file: item.file }))],
-    };
-}
-
-function submissionRecord(record: OperationRecord): boolean {
-    return record.kind === 'send' || record.kind === 'command' && !!record.input && typeof record.input === 'object'
-        && !Array.isArray(record.input) && (record.input as Record<string, JsonValue>).kind === 'prompt';
 }
 function queryOperation(kind: OperationRecord['kind'], input: JsonValue): boolean {
     return kind === 'command' && !!input && typeof input === 'object' && !Array.isArray(input)

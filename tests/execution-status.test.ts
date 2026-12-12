@@ -38,3 +38,10 @@ it('does not invent activity timestamps or replace errors with a running clock',
     f.status.update({...f.state, error: {code: 'EIO', message: '更新失败'}}, true);
     expect(f.element.textContent).toBe('更新失败'); expect(vi.getTimerCount()).toBe(0);
 });
+
+it('keeps a single running clock across streaming notifications', () => {
+    const f = fixture(), timers = vi.spyOn(globalThis, 'setTimeout');
+    for (let revision = 1; revision <= 200; revision++) f.status.update({...f.state, revision}, true);
+    expect(timers).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(1);
+});

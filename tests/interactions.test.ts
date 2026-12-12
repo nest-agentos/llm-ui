@@ -74,3 +74,15 @@ it('shows approval context first and only mounts escaped raw commands after expa
  card.element.querySelector('button')!.click();await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith({kind:'approval',decisionId:'accept'}));
  disclosure.open=false;disclosure.dispatchEvent(new Event('toggle'));expect(pre.textContent).toBe('');card.destroy();
 });
+
+it('publishes one draft per choice and can release an initial pending state without replacing the field', () => {
+    const changed = vi.fn();
+    const card = createInteractionCard({kind: 'input', id: 'q', title: 'Question', responding: true, revision: 1, state: 'pending',
+        fields: [{kind: 'multi-choice', id: 'pick', label: 'Pick', choices: [{id: 'a', label: 'A'}]}]}, vi.fn(), {onDraftChange: changed});
+    document.body.append(card.element);
+    const input = card.element.querySelector('input')!;
+    expect(input.disabled).toBe(true);
+    card.setPending(false); input.click();
+    expect(changed).toHaveBeenCalledOnce(); expect(changed).toHaveBeenCalledWith({fields: {pick: {selected: ['a']}}});
+    card.destroy();
+});

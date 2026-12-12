@@ -1,11 +1,11 @@
-import {GraphCanvas} from './graph-canvas';
+import {GraphCanvas, selectGraphNode, setGraphNodeState} from './graph-canvas';
 export {GraphCanvas} from './graph-canvas';
-export type * from './graph-canvas';
+export type {GraphCanvasOptions, GraphEdge, GraphEndpoint, GraphModel, GraphNode, GraphPort} from './graph-canvas';
 import { randomUUID } from './random';
 import './flow.css';
 import type { JsonValue, OperationContext, OperationKind, OperationReceipt } from './contracts';
 import type { FlowActionName, FlowEdgeView, FlowNodeChange, FlowNodeView, FlowOptions, FlowSnapshot, FlowView, MountedFlowInspector } from './flow-contracts';
-import { button, disposeAll, element, errorText } from './dom';
+import { button, disposeAll, trackDisposal, element, errorText } from './dom';
 import { mountFlowInspector } from './flow-inspector';
 import {diagnoseOperation} from './diagnostics';
 import {registerOperation, settleOperation} from './operation-journal';
@@ -26,11 +26,11 @@ class FlowController implements FlowView {
     private readonly output = element('pre', 'llm-flow__output');
     private readonly feedback = element('div', 'llm-flow__error');
     private readonly disposers: (() => void | Promise<void>)[] = [];
+    private readonly inspectorCleanup = new Set<Promise<void>>();
     private readonly inFlight = new Set<string>();
     private readonly t: (key: string) => string;
     private snapshot!: FlowSnapshot;
-    private binding?: string;
-    private flowId?: string;
+    private readonly nodeViews = new Map<string, HTMLElement>();
     private selected?: string;
     private mounted?: MountedFlowInspector;
     private inspectorVersion = 0;
@@ -43,6 +43,7 @@ class FlowController implements FlowView {
         const body = element('div', 'llm-flow__workspace'); body.append(this.palette, this.canvas, this.inspector);
         this.canvas.tabIndex = 0;
         this.graph = new GraphCanvas(this.canvas, {
+            mountNode: (view, node) => this.nodeViews.set(node.id, view),
             onSelectNode: node => this.selectNode(node.id),
             onMoveNode: (node, position) => {void this.commit(node, {position}).catch(error => this.report(error));},
             onConnect: (from, to, revision) => {
@@ -59,24 +60,28 @@ class FlowController implements FlowView {
     initialize(): void {
         if (Object.keys(this.options.actions).some(key => key !== 'reconcile') && !this.options.actions.reconcile)
             throw new Error('Mutating Flow hosts must provide reconciliation');
-        this.disposers.push(this.options.source.subscribe(() => this.changed()));
-        this.disposers.push(this.options.operations.subscribe(() => { if (!this.closed && this.active) this.renderOperations(); }));
+        this.disposers.push(this.options.source.subscribe(() => { if (this.snapshot) this.changed(); }));
+        this.disposers.push(this.options.operations.subscribe(() => { if (this.snapshot && !this.closed && this.active) this.renderOperations(); }));
         this.changed();
         const slot = this.options.mountToolbar?.(this.toolbar, this.snapshot); if (slot) this.disposers.push(() => slot.destroy());
     }
-    private changed(): void {
-        if (this.closed) return;
-        const next = this.options.source.getSnapshot();
-        this.binding ??= next.viewId; this.flowId ??= next.flowId;
-        if (next.viewId !== this.binding || next.flowId !== this.flowId || this.snapshot && next.revision < this.snapshot.revision) return;
+    private changed(resume = false): void {
+        if (this.closed || !this.active) return;
+        const previous = this.snapshot, next = this.options.source.getSnapshot();
+        if (previous && (next.viewId !== previous.viewId || next.flowId !== previous.flowId || next.revision < previous.revision)) return;
         this.snapshot = next;
-        if (this.active) this.render();
+        this.render(previous);
+        if (resume || !this.feedback.firstElementChild || previous?.error !== next.error) this.renderOperations();
     }
-    private render(): void {
+    private render(previous?: FlowSnapshot): void {
+        const next = this.snapshot;
+        const changed = (...names: FlowActionName[]) => names.some(name => previous?.allowed.includes(name) !== next.allowed.includes(name));
+        if (changed('save', 'run', 'cancel') || !sameToolbar(next, previous)) this.renderToolbar();
+        if (changed('addNode') || !samePalette(next, previous)) this.renderPalette();
+        this.renderCanvas(changed('updateNode', 'connect', 'disconnect') ? undefined : previous);
+        if (this.selected && !this.nodeViews.has(this.selected)) this.clearInspector();
         this.refreshInspector();
-        this.renderToolbar(); this.renderPalette(); this.renderCanvas(); this.renderOperations();
-        if (this.selected && !this.snapshot.nodes.some(node => node.id === this.selected)) this.clearInspector();
-        this.output.textContent = this.snapshot.execution ? JSON.stringify(this.snapshot.execution, null, 2) : '';
+        if (previous?.execution !== next.execution) this.output.textContent = next.execution ? JSON.stringify(next.execution, null, 2) : '';
     }
     private renderToolbar(): void {
         this.toolbar.querySelectorAll('[data-flow-action]').forEach(node => node.remove());
@@ -101,15 +106,27 @@ class FlowController implements FlowView {
             control.title = type.description ?? ''; control.disabled = !this.can('addNode'); this.palette.append(control);
         }
     }
-    private renderCanvas(): void {
-        const nodes = this.snapshot.nodes.map(node => ({...node, state: this.snapshot.execution?.nodes[node.id]?.state}));
-        this.graph.render({nodes, edges: this.snapshot.edges, revision: this.snapshot.graphRevision}, this.selected, undefined,
-            {move: this.can('updateNode'), connect: this.can('connect'), disconnect: this.can('disconnect')});
+    private renderCanvas(previous?: FlowSnapshot): void {
+        const {nodes, edges, graphRevision, execution} = this.snapshot;
+        if (!previous || graphRevision !== previous.graphRevision || !sameRevisions(nodes, previous.nodes) || !sameRevisions(edges, previous.edges)) {
+            this.nodeViews.clear();
+            this.graph.render({nodes, edges, revision: graphRevision}, this.selected, undefined,
+                {move: this.can('updateNode'), connect: this.can('connect'), disconnect: this.can('disconnect')});
+            previous = undefined;
+        }
+        if (previous?.execution?.nodes === execution?.nodes) return;
+        for (const [id, view] of this.nodeViews) {
+            const state = execution?.nodes[id]?.state;
+            if (state !== previous?.execution?.nodes[id]?.state) setGraphNodeState(view, state);
+        }
     }
     selectNode(id: string): void {
         if (this.closed) return;
         const node = this.snapshot.nodes.find(item => item.id === id); if (!node) return;
+        const previous = this.selected && this.nodeViews.get(this.selected);
+        if (previous) selectGraphNode(previous, false);
         this.clearInspector(); this.selected = id;
+        selectGraphNode(this.nodeViews.get(id)!, true);
         const version = this.inspectorVersion;
         const context = { node, snapshot: this.snapshot, canEdit: this.can('updateNode'),
             commit: (change: FlowNodeChange) => this.commitInspector(node, change, version) };
@@ -119,7 +136,6 @@ class FlowController implements FlowView {
             const target = { nodeId: node.id, expectedRevision: node.revision };
             this.launch('removeNode', target, operation => this.options.actions.removeNode!(target, operation));
         }));
-        this.renderCanvas();
     }
     private commit(node: FlowNodeView, change: FlowNodeChange): Promise<void> {
         const target = { nodeId: node.id, expectedRevision: node.revision };
@@ -142,7 +158,8 @@ class FlowController implements FlowView {
     private clearInspector(): void {
         ++this.inspectorVersion; this.waitingInspector = undefined;
         const mounted = this.mounted; this.mounted = undefined; this.selected = undefined; this.inspector.replaceChildren();
-        if (mounted) { const task = Promise.resolve().then(() => mounted.destroy()); void task.catch(() => {}); this.disposers.push(() => task); }
+        if (!mounted) return;
+        trackDisposal(this.inspectorCleanup, Promise.resolve().then(() => mounted.destroy()));
     }
     private can(name: FlowActionName): boolean { return !!this.options.actions[name] && this.snapshot.allowed.includes(name); }
     private launch(name: FlowActionName, input: JsonValue, action: (context: OperationContext) => Promise<OperationReceipt>): void {
@@ -194,13 +211,33 @@ class FlowController implements FlowView {
         }
     }
     private report(error: unknown): void { if (!this.closed) this.feedback.textContent = errorText(error); this.options.onError?.(error); }
-    setActive(active: boolean): void { if (this.closed) return; this.active = active; this.graph.setActive(active); if (active) this.changed(); }
+    setActive(active: boolean): void {
+        if (this.closed || this.active === active) return;
+        this.active = active; this.graph.setActive(active);
+        if (active) this.changed(true);
+    }
     focus(): void { if (!this.closed && this.active) this.canvas.focus(); }
     destroy(): Promise<void> {
         if (this.disposed) return this.disposed;
-        this.closed = true; this.clearInspector(); this.graph.destroy();
-        return this.disposed = disposeAll([...this.disposers, () => this.root.remove()]);
+        this.closed = true; this.clearInspector(); this.nodeViews.clear(); this.graph.destroy();
+        const inspectors = Array.from(this.inspectorCleanup, task => () => task);
+        return this.disposed = disposeAll([...this.disposers, ...inspectors, () => this.root.remove()]);
     }
+}
+function sameToolbar(next: FlowSnapshot, previous?: FlowSnapshot): boolean {
+    return !!previous && next.title === previous.title && next.graphRevision === previous.graphRevision
+        && next.execution?.executionRef === previous.execution?.executionRef;
+}
+function samePalette(next: FlowSnapshot, previous?: FlowSnapshot): boolean {
+    const types = previous?.nodeTypes;
+    return !!types && (types === next.nodeTypes || types.length === next.nodeTypes.length && types.every((type, index) => {
+        const other = next.nodeTypes[index];
+        return type.id === other.id && type.label === other.label && type.description === other.description;
+    }));
+}
+function sameRevisions<T extends {id: string; revision: number}>(items: readonly T[], previous: readonly T[]): boolean {
+    return items === previous || items.length === previous.length
+        && items.every((item, index) => item.id === previous[index].id && item.revision === previous[index].revision);
 }
 function matchesChange(node: FlowNodeView, change: FlowNodeChange): boolean {
     return (change.name === undefined || change.name === node.name)

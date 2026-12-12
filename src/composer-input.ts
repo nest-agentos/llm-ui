@@ -1,5 +1,5 @@
 import {Composer} from './composer';
-import type {ChatOptions, ComposerDraft, ConversationSnapshot} from './contracts';
+import type {ChatOptions, ConversationSnapshot} from './contracts';
 import {element, errorText} from './dom';
 import {translator} from './i18n';
 
@@ -42,11 +42,7 @@ export function createComposerInput(container: HTMLElement, options: ComposerInp
     let closed = false;
     let targetToken = 0;
 
-    const chatOptions = {
-        locale: options.locale,
-        presentButton: options.presentButton,
-        actions: {send: async () => ({status: 'accepted' as const, operationId: ''})},
-    } as unknown as ChatOptions;
+    const chatOptions = {locale: options.locale, presentButton: options.presentButton, actions: {}};
 
     const sync = () => {
         if (closed) return;
@@ -64,23 +60,20 @@ export function createComposerInput(container: HTMLElement, options: ComposerInp
         sync();
         try {
             await options.onSubmit(text);
-            if (!closed && captured === targetToken) {
-                composer.accept(draft);
-                options.onDraftChange?.(composer.getDraft().text);
-            }
+            if (!closed && captured === targetToken) composer.accept(draft);
         } catch (error) {
             if (!closed && captured === targetToken) composer.feedback.textContent = errorText(error);
         } finally {
-            sending = false;
-            sync();
+            if (!closed && captured === targetToken) {
+                sending = false;
+                sync();
+            }
         }
     };
 
-    const composer = new Composer(chatOptions, t, (draft: ComposerDraft) => {
-        if (!closed) {
-            options.onDraftChange?.(draft.text);
-            sync();
-        }
+    const composer = new Composer(chatOptions, t, draft => {
+        if (draft && !closed) options.onDraftChange?.(draft.text);
+        sync();
     }, () => {void submit();});
 
     if (options.placeholder) composer.textarea.placeholder = options.placeholder;
@@ -98,8 +91,9 @@ export function createComposerInput(container: HTMLElement, options: ComposerInp
             disabled = !!next.disabled;
             composer.feedback.textContent = next.error ?? '';
             if (next.placeholder !== undefined) composer.textarea.placeholder = next.placeholder;
-            composer.setText(next.draft ?? '');
-            sync();
+            const text = next.draft ?? '';
+            if (composer.getDraft().text === text) sync();
+            else composer.setText(text);
         },
         focus() {
             if (!closed) composer.textarea.focus();

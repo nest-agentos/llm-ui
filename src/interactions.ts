@@ -34,8 +34,8 @@ export class InteractionCard {
         if (request.kind === 'approval') this.approval();
         else if (request.kind === 'input') this.input(request.fields);
         else this.form.textContent = this.t('unsupportedInteraction');
-        this.form.addEventListener('input', () => this.changed());
-        this.form.addEventListener('change', () => this.changed());
+        if (options.onDraftChange) this.form.addEventListener('input', () => this.changed());
+        if (request.responding) this.setPending(true);
     }
     private context():void {
         if(this.request.detail)this.element.append(element('p',undefined,this.request.detail));
@@ -93,9 +93,11 @@ export class InteractionCard {
         finally { this.busy = false; if (!this.closed) this.disable(this.pending); }
     }
     setPending(pending: boolean, message?: string): void {
-        this.pending = pending || !!this.request.responding;
-        this.disable(this.pending || this.busy);
-        if (message) this.feedback.textContent = message;
+        if (pending !== this.pending) {
+            this.pending = pending;
+            this.disable(pending || this.busy);
+        }
+        if (message && this.feedback.textContent !== message) this.feedback.textContent = message;
     }
     private disable(value: boolean): void {
         this.form.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>('input,button,textarea')

@@ -25,3 +25,9 @@ export function presentButton(node: HTMLButtonElement, action: string,
     if (node.querySelector('svg, i')) node.dataset.chatIcon = 'true';
     return node;
 }
+
+/** Forget successful cleanup promptly and keep failures for the owner's final disposeAll. */
+export function trackDisposal(pending: Set<Promise<void>>, task: Promise<void>): void {
+    pending.add(task);
+    void task.then(() => pending.delete(task), () => {});
+}

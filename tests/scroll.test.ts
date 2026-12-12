@@ -5,7 +5,7 @@ const views: {destroy(): void}[] = [];
 let observers: {run: () => void; disconnect: ReturnType<typeof vi.fn>}[] = [];
 beforeEach(() => {
     vi.useFakeTimers(); observers = [];
-    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => setTimeout(() => run(0), 16));
+    vi.stubGlobal('requestAnimationFrame', vi.fn((run: FrameRequestCallback) => setTimeout(() => run(0), 16)));
     vi.stubGlobal('cancelAnimationFrame', clearTimeout);
     vi.stubGlobal('ResizeObserver', class {
         disconnect = vi.fn(); observe = vi.fn();
@@ -42,4 +42,48 @@ it('discards a queued resize while suspended and releases it on destruction', ()
     height = 20; observers[0].run(); tracker.suspend(); vi.runAllTimers(); expect(changed).not.toHaveBeenCalled();
     tracker.resume(); height = 30; observers[0].run(); vi.runAllTimers(); expect(changed).toHaveBeenCalledWith(30, 20);
     height = 40; observers[0].run(); tracker.destroy(); vi.runAllTimers(); expect(changed).toHaveBeenCalledOnce();
+});
+
+it('coalesces scroll requests, applies only the last target and leaves no per-move timers', () => {
+    const f = fixture();
+    for (let i = 0; i < 500; i++) f.scroll.forceScrollToBottom();
+    f.history.scrollTop = 100; f.scroll.forceScrollToTop();
+    expect(requestAnimationFrame).toHaveBeenCalledOnce();
+    f.scroll.enterStreamingMode(); vi.advanceTimersByTime(20);
+    expect(f.history.scrollTop).toBe(0);
+    expect(f.scroll.isUserScrolledUp).toBe(true);
+    f.scroll.forceScrollToBottom(); vi.advanceTimersByTime(20);
+    for (let i = 0; i < 100; i++) f.grow();
+    expect(f.history.scrollTop).toBe(10600);
+    expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['wheel', 'touchstart', 'pointerdown'])('cancels a pending follow on %s before a scroll event', type => {
+    const f = fixture();
+    f.scroll.scrollToBottom(); f.history.dispatchEvent(new Event(type));
+    vi.runAllTimers();
+    expect(f.history.scrollTop).toBe(0);
+});
+
+it('gives a real user scroll priority over a deferred follow request', () => {
+    const f = fixture();
+    f.scroll.forceScrollToBottom(); vi.advanceTimersByTime(20);
+    f.history.dispatchEvent(new Event('wheel')); f.scroll.scrollToBottom();
+    f.history.scrollTop = 123; f.history.dispatchEvent(new Event('scroll'));
+    vi.runAllTimers(); f.grow();
+    expect(f.history.scrollTop).toBe(123);
+    expect(f.scroll.isUserScrolledUp).toBe(true);
+});
+
+it('samples the final height of a resize burst just once', () => {
+    const history = document.createElement('div'), changed = vi.fn();
+    let height = 100;
+    const measure = vi.fn(() => height);
+    Object.defineProperty(history, 'scrollHeight', {get: measure});
+    views.push(new ContentResizeTracker(history, changed));
+    for (let i = 0; i < 1000; i++) {height++; observers[0].run();}
+    vi.runAllTimers();
+    expect(measure).toHaveBeenCalledTimes(2);
+    expect(requestAnimationFrame).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledWith(1100, 100);
 });

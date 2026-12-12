@@ -8,6 +8,7 @@ import {presentButton} from './dom';
 import type {Translation} from './contracts';
 
 export interface PromptNavigationItem { id: string; text: string; name?: string }
+type PromptRow = {id: string; element: HTMLElement};
 export interface PromptNavigationOptions {
     readonly root: HTMLElement;
     readonly history: HTMLElement;
@@ -15,7 +16,7 @@ export interface PromptNavigationOptions {
     readonly locale?: 'zh-CN' | 'en';
     readonly translate?: Translation;
     readonly presentButton?: (button: HTMLButtonElement, action: string) => void;
-    getRows(): readonly {id: string; element: HTMLElement}[];
+    getRows(): readonly PromptRow[];
     reveal(id: string): HTMLElement | null;
     refresh?(): void;
     earlier?(): void;
@@ -28,6 +29,10 @@ export class PromptNavigator {
     private readonly panel = document.createElement('section');
     private readonly outline: OutlineView;
     private readonly events = new EventCleanup();
+    private readonly openEvents = new EventCleanup();
+    private readonly buttons = new Map<string, HTMLButtonElement>();
+    private rows?: PromptRow[];
+    private earlierError?: string;
     private readonly trigger: HTMLButtonElement;
     private items: PromptNavigationItem[] = [];
     private filtered: PromptNavigationItem[] = [];
@@ -58,43 +63,41 @@ export class PromptNavigator {
             presentButton(button, action, options.presentButton);
         }
         this.trigger.setAttribute('aria-expanded', 'false');
-        this.bind(workspace);
+        this.bind();
     }
 
-    private bind(workspace: HTMLElement): void {
+    private bind(): void {
         this.events.add(this.trigger, 'click', () => this.toggle());
         this.events.add(this.panel, 'click', event => this.click(event));
-        this.events.add(this.panel, 'keydown', event => this.keydown(event as KeyboardEvent));
         this.events.add(this.panel.querySelector('input')!, 'input', event => {
             this.query = (event.target as HTMLInputElement).value; this.visibleCount = INITIAL_COUNT; this.filter(); this.render();
         });
-        this.events.add(document, 'pointerdown', event => {
-            if (!this.panel.hidden && !this.panel.contains(event.target as Node) && !this.trigger.contains(event.target as Node)) this.close(false);
+    }
+
+    private listenWhileOpen(): void {
+        this.openEvents.add(document, 'pointerdown', event => {
+            if (!this.panel.contains(event.target as Node) && !this.trigger.contains(event.target as Node)) this.close(false);
         });
-        this.events.add(document, 'keydown', event => {
-            if ((event as KeyboardEvent).key !== 'Escape' || this.panel.hidden || !workspace.contains(document.activeElement)) return;
-            event.preventDefault(); this.close();
-        });
-        this.events.add(this.history, 'scroll', () => this.scheduleHighlight(), {passive: true});
+        this.openEvents.add(this.options.root, 'keydown', event => this.keydown(event as KeyboardEvent));
+        this.openEvents.add(this.history, 'scroll', () => this.scheduleHighlight(), {passive: true});
     }
 
     get isVisible(): boolean { return !this.panel.hidden; }
 
     update(items: PromptNavigationItem[]): void {
         if (this.destroyed) return;
-        const changed = items.length !== this.items.length || items.some((item, index) => item.id !== this.items[index]?.id || item.text !== this.items[index]?.text || item.name !== this.items[index]?.name);
+        const previous = this.items;
         this.items = items;
-        if (!changed) return;
-        this.filter();
-        if (!this.panel.hidden) {
-            this.syncActive();
-            this.render();
-        }
+        if (this.panel.hidden) return;
+        if (items.length === previous.length && items.every((item, index) => item.id === previous[index]?.id
+            && item.text === previous[index]?.text && item.name === previous[index]?.name)) return;
+        this.rows = undefined;
+        this.filter(); this.syncActive(); this.render();
     }
 
     setEarlier(available: boolean, loading: boolean, error: string): void {
-        if (this.destroyed) return;
-        this.hasEarlier = available; this.loading = loading;
+        if (this.destroyed || (available === this.hasEarlier && loading === this.loading && error === this.earlierError)) return;
+        this.hasEarlier = available; this.loading = loading; this.earlierError = error;
         const button = this.panel.querySelector<HTMLButtonElement>('[data-action="earlier"]')!;
         button.hidden = !available || !this.options.earlier; button.disabled = loading;
         button.textContent = this.t(loading ? 'promptLoading' : 'earlier');
@@ -107,6 +110,7 @@ export class PromptNavigator {
     toggle(): void {
         if (this.destroyed) return;
         if (!this.panel.hidden) { this.close(); return; }
+        this.listenWhileOpen();
         this.panel.hidden = false; this.trigger.setAttribute('aria-expanded', 'true');
         this.query = ''; this.visibleCount = INITIAL_COUNT;
         this.panel.querySelector<HTMLInputElement>('input')!.value = '';
@@ -118,7 +122,11 @@ export class PromptNavigator {
 
     close(restoreFocus = true): void {
         if (this.destroyed) return;
+        this.openEvents.cleanup();
+        if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+        this.frame = undefined; this.rows = undefined; this.filtered = [];
         this.panel.hidden = true; this.trigger.setAttribute('aria-expanded', 'false');
+        if (this.buttons.size) {this.buttons.clear(); this.outline.update([]);}
         if (restoreFocus) this.trigger.focus({preventScroll: true});
     }
 
@@ -129,19 +137,22 @@ export class PromptNavigator {
 
     private render(): void {
         const list = this.panel.querySelector<HTMLElement>('.llm-prompt-nav__list')!;
-        const focusedId = (document.activeElement as HTMLElement)?.closest<HTMLElement>('[data-prompt-id]')?.dataset.promptId;
         const top = list.scrollTop;
         const visible = this.filtered.slice(0, this.visibleCount);
         const empty = this.loading ? 'promptLoading' : this.hasEarlier && !this.query ? 'promptNoLoaded' : 'promptEmpty';
         this.outline.update(visible.map(item => ({id: item.id, label: getPreviewText(item.name ?? item.text, 300) || this.t('promptAttachment')})));
-        this.outline.element.querySelectorAll<HTMLButtonElement>('[data-outline-id]').forEach(button => {button.dataset.promptId = button.dataset.outlineId; button.classList.add('llm-prompt-nav__item');});
+        this.buttons.clear();
+        this.outline.element.querySelectorAll<HTMLButtonElement>('[data-outline-id]').forEach(button => {
+            const id = button.dataset.outlineId!;
+            this.buttons.set(id, button);
+            button.dataset.promptId = id; button.classList.add('llm-prompt-nav__item');
+            if (id === this.activeId) button.setAttribute('aria-current', 'location');
+        });
         if (!visible.length) {const hint = this.outline.element.querySelector('p:last-child')!; hint.classList.add('llm-prompt-nav__empty'); hint.textContent = this.t(empty);}
-        this.highlight();
         this.panel.querySelector<HTMLElement>('.llm-prompt-nav__range')!.textContent = this.t('promptCount', {count: visible.length, total: this.filtered.length});
         this.panel.querySelector<HTMLButtonElement>('[data-action="more"]')!.hidden = visible.length >= this.filtered.length;
         this.panel.querySelectorAll<HTMLButtonElement>('[data-jump]').forEach(button => { button.disabled = !this.filtered.length; });
-        const focused = [...list.querySelectorAll<HTMLButtonElement>('[data-prompt-id]')].find(button => button.dataset.promptId === focusedId);
-        focused?.focus({preventScroll: true}); list.scrollTop = top;
+        list.scrollTop = top;
     }
 
     private click(event: Event): void {
@@ -167,14 +178,14 @@ export class PromptNavigator {
     private jump(position: string): void {
         const index = position === 'last' ? 0 : position === 'middle' ? Math.floor((this.filtered.length - 1) / 2) : this.filtered.length - 1;
         const item = this.filtered[index]; if (!item) return;
-        this.visibleCount = Math.max(this.visibleCount, index + 1); this.render();
-        const button = [...this.panel.querySelectorAll<HTMLButtonElement>('[data-prompt-id]')].find(row => row.dataset.promptId === item.id);
+        if (index >= this.visibleCount) {this.visibleCount = index + 1; this.render();}
+        const button = this.buttons.get(item.id);
         button?.focus(); button?.scrollIntoView?.({block: 'nearest'});
     }
 
     private select(id: string): void {
         const target = this.options.reveal(id); if (!target) throw new Error('OUTLINE_TARGET_UNAVAILABLE');
-        this.activeId = id; this.highlight();
+        this.highlight(id);
         const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         const offset = target.getBoundingClientRect().top - this.history.getBoundingClientRect().top - 16;
         const behavior = reduced || Math.abs(offset) > this.history.clientHeight * 2 ? 'instant' : 'smooth';
@@ -187,31 +198,50 @@ export class PromptNavigator {
 
     private scheduleHighlight(): void {
         if (this.panel.hidden || this.frame !== undefined) return;
-        this.frame = requestAnimationFrame(() => { this.frame = undefined; this.syncActive(); this.highlight(); });
+        this.frame = requestAnimationFrame(() => {this.frame = undefined; this.syncActive();});
+    }
+
+    private indexRows(): PromptRow[] {
+        // Paging may append entries to a host map even when prepending them in the history.
+        const byId = new Map(this.options.getRows().map(row => [row.id, row]));
+        const rows: PromptRow[] = [];
+        for (const item of this.items) {
+            const row = byId.get(item.id);
+            if (row) rows.push(row);
+        }
+        this.rows = rows.length === this.items.length ? rows : undefined;
+        return rows;
     }
 
     private syncActive(): void {
-        const ids = new Set(this.items.map(item => item.id));
+        if (!this.items.length) {this.highlight(); return;}
         const bounds = this.history.getBoundingClientRect(), line = bounds.top + bounds.height * .4;
-        let first: string | undefined, current: string | undefined;
-        for (const row of this.options.getRows()) {
-            if (!ids.has(row.id)) continue;
-            first ??= row.id;
-            if (row.element.getBoundingClientRect().top <= line) current = row.id;
-        }
-        this.activeId = current ?? first;
+        const current = this.rows && this.findActive(this.rows, line);
+        this.highlight(current ?? this.findActive(this.indexRows(), line));
     }
 
-    private highlight(): void {
-        this.panel.querySelectorAll<HTMLElement>('[data-prompt-id]').forEach(row => {
-            if (row.dataset.promptId === this.activeId) row.setAttribute('aria-current', 'location');
-            else row.removeAttribute('aria-current');
-        });
+    private findActive(rows: PromptRow[], line: number): string | undefined {
+        let low = 0, high = rows.length;
+        while (low < high) {
+            const mid = Math.floor((low + high) / 2);
+            const element = rows[mid].element;
+            if (!this.history.contains(element)) return;
+            if (element.getBoundingClientRect().top <= line) low = mid + 1;
+            else high = mid;
+        }
+        return rows[Math.max(0, low - 1)]?.id;
+    }
+
+    private highlight(id?: string): void {
+        if (id === this.activeId) return;
+        if (this.activeId !== undefined) this.buttons.get(this.activeId)?.removeAttribute('aria-current');
+        this.activeId = id;
+        if (id !== undefined) this.buttons.get(id)?.setAttribute('aria-current', 'location');
     }
 
     private keydown(event: KeyboardEvent): void {
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.close(); return; }
-        if (event.target instanceof HTMLInputElement && event.key === 'ArrowDown') {
+        if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); this.close(); return;}
+        if (event.key === 'ArrowDown' && event.target instanceof HTMLInputElement && this.panel.contains(event.target)) {
             const first = this.outline.element.querySelector<HTMLButtonElement>('[data-outline-id]');
             if (first) {event.preventDefault(); first.focus();}
         }
@@ -219,9 +249,9 @@ export class PromptNavigator {
 
     destroy(): void {
         if (this.destroyed) return;
-        this.destroyed = true; this.events.cleanup(); this.outline.destroy();
-        if (this.frame !== undefined) cancelAnimationFrame(this.frame);
-        this.trigger.setAttribute('aria-expanded', 'false'); this.trigger.removeAttribute('aria-controls'); this.panel.remove();
+        this.close(false); this.destroyed = true; this.events.cleanup(); this.outline.destroy();
+        this.items = [];
+        this.trigger.removeAttribute('aria-controls'); this.panel.remove();
         this.history.querySelectorAll('.llm-prompt-nav-target').forEach(row => row.classList.remove('llm-prompt-nav-target'));
     }
 }

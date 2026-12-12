@@ -16,19 +16,21 @@ export class CommandPicker {
     }
     update(commands?: readonly ComposerCommand[]): void {
         if (commands === this.commands) return;
+        const previous = this.commands;
         this.commands = commands;
-        if (this.panel?.isVisible) this.refresh();
+        if (!this.panel?.isVisible) return;
+        if (commands && previous?.length === commands.length && previous.every((item, index) => sameCandidate(item, commands[index]))) return;
+        this.panel.updateItems(this.items());
     }
     refresh(): void {
         const query = commandCompletionQuery(this.input.value);
         if (!this.hasChosen(this.input.value)) this.chosen = undefined;
         if (!this.active || query === undefined) {this.panel?.hide(); return;}
-        const items = this.items();
+        if (this.panel?.isVisible) {this.panel.filter(query); return;}
         this.panel ??= new PopupPanel(this.input, {variant: 'slash', maxVisible: 30,
             translate: (key, parameters) => this.t(key as Parameters<Translate>[0], parameters)});
         this.panel.element.dataset.chatCommands = '';
-        if (this.panel.isVisible) this.panel.updateItems(items, query);
-        else this.panel.show(items, {onSelect: item => this.choose(item.id)}, query);
+        this.panel.show(this.items(), {onSelect: item => this.choose(item.id)}, query);
     }
     private items(): PopupItem[] {
         const host = this.commands?.filter(command => !command.disabled) ?? [];
@@ -59,4 +61,9 @@ export class CommandPicker {
     setActive(active: boolean): void {this.active = active; if (!active) this.panel?.hide();}
     reset(): void {this.chosen = undefined; this.commands = undefined; this.panel?.hide();}
     destroy(): void {this.panel?.destroy(); this.panel = undefined; this.input.removeEventListener('blur', this.blur);}
+}
+
+function sameCandidate(a: ComposerCommand, b: ComposerCommand): boolean {
+    return a.id === b.id && a.revision === b.revision && a.name === b.name && a.disabled === b.disabled
+        && a.source.label === b.source.label && a.description === b.description && a.argumentHint === b.argumentHint;
 }

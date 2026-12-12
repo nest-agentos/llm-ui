@@ -1319,3 +1319,83 @@ it('shows accepted queued submissions as admission status without inventing a ru
     expect(host.host.querySelector('.llm-tool-group')).toBeNull();
     expect(host.operations.getSnapshot()).toMatchObject([{status: 'accepted'}]);
 });
+
+it('keeps history, prompt navigation, and the current answer stable through a burst of assistant updates', async () => {
+    const operations = createOperationLedger({initial: Array.from({length: 1000}, (_, i) => ({
+        context: {viewId: 'binding-1', operationId: String(i)}, conversationId: 'conversation', status: 'accepted',
+        kind: 'send', input: {}, observedUserMessageId: 'prompt-' + i,
+    }))});
+    const host = fixture({operations, messageActions: () => [], actions: {respond: vi.fn(), reconcile: vi.fn()}});
+    const prompts = Array.from({length: 40}, (_, i) => ({...user(String(i)), id: 'prompt-' + i, timestamp: 1000 + i}));
+    const tail = {id: 'tail', role: 'assistant' as const, revision: 0, state: 'streaming' as const, parts: []};
+    host.publish({messages: [...prompts, tail], interactions: [{id: 'i', revision: 1, title: 'Question', state: 'pending',
+        kind: 'input', fields: [{kind: 'text', id: 'answer', label: 'Answer'}]}]});
+    await host.open();
+    const answer = host.host.querySelector<HTMLInputElement>('.llm-chat__interaction input')!;
+    answer.focus(); answer.value = 'draft'; answer.setSelectionRange(1, 3);
+    const time = host.host.querySelector('time')!.firstChild, reads = vi.spyOn(operations, 'getSnapshot'), list = vi.fn();
+    host.host.querySelector('.llm-chat__history')!.addEventListener('mdx:content-list-change', list);
+    for (let revision = 1; revision <= 100; revision++)
+        host.publish({messages: [...prompts, {...tail, revision, parts: [{id: 'p', kind: 'markdown', text: 'chunk ' + revision}]}]});
+    expect(reads).toHaveBeenCalledTimes(100); expect(list).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(answer); expect([answer.value, answer.selectionStart, answer.selectionEnd]).toEqual(['draft', 1, 3]);
+    expect(host.host.querySelector('time')!.firstChild).toBe(time);
+    await vi.waitFor(() => expect(host.host.querySelector('[data-message-id="tail"] .llm-chat__body')?.textContent).toBe('chunk 100'));
+});
+
+it('merges a simultaneous admission and confirmed message once without resurrecting the preview after paging', async () => {
+    const operationId = 'together', save = vi.fn(async () => {});
+    const operations = createOperationLedger({save, initial: [{context: {operationId, viewId: 'binding-1'},
+        conversationId: 'conversation', kind: 'send', status: 'unknown', input: {}}]});
+    const host = fixture({operations});
+    await host.open();
+    host.publish({operationReceipts: [{status: 'accepted', operationId, submissionRef: 'queued'}], messages: [user(operationId)]});
+    await vi.waitFor(() => expect(operations.getSnapshot()[0]).toMatchObject({
+        status: 'accepted', submissionRef: 'queued', observedUserMessageId: 'user-1',
+    }));
+    host.publish({messages: []});
+    expect(save).toHaveBeenCalledOnce();
+    expect(host.host.querySelector('.llm-chat__message')).toBeNull();
+});
+
+it('reindexes only the streamed body and keeps the active search hit in the earlier prompt', async () => {
+    const host = fixture(), prompt = user('p');
+    const tail = {...user('a'), role: 'assistant' as const, id: 'tail', state: 'streaming' as const};
+    host.publish({messages: [prompt, tail]}); await host.open();
+    await vi.waitFor(() => expect(host.host.querySelector('[data-message-id="tail"] .llm-chat__body')?.textContent).toBe('A'));
+    await new Promise(resolve => setTimeout(resolve, 0)); // Let both initial render callbacks finish before opening search.
+    host.host.querySelector<HTMLElement>('.llm-chat')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', ctrlKey: true}));
+    const input = host.host.querySelector<HTMLInputElement>('.llm-chat__search-input')!;
+    input.value = 'A'; input.dispatchEvent(new Event('input'));
+    const first = host.host.querySelector('mark')!;
+    expect(first.dataset.active).toBe('true');
+    host.publish({messages: [prompt, {...tail, revision: 1, parts: [{id: 'body', kind: 'markdown', text: 'A A'}]}]});
+    await vi.waitFor(() => expect(host.host.querySelector('.llm-chat__search-status')!.textContent).toBe('1 / 3'));
+    expect(host.host.querySelector('mark')).toBe(first);
+    host.publish({messages: [prompt, {...tail, revision: 2, parts: []}]});
+    await vi.waitFor(() => expect(host.host.querySelector('.llm-chat__search-status')!.textContent).toBe('1 / 1'));
+});
+
+it('preserves the focused reconciliation action across unrelated notifications and updates its disabled state', async () => {
+    const operations = createOperationLedger({initial: [{kind: 'send', input: {}, status: 'unknown',
+        conversationId: 'conversation', context: {operationId: 'pending', viewId: 'binding-1'}}]});
+    const host = fixture({operations}), view = await host.open();
+    const button = host.host.querySelector<HTMLButtonElement>('.llm-chat__operations button')!;
+    button.focus(); host.publish({execution: 'running'});
+    expect(document.activeElement).toBe(button);
+    const work = view.reconcile('pending');
+    expect(button.disabled).toBe(true); await work;
+    expect(button.disabled).toBe(false); expect(document.activeElement).toBe(button);
+    expect(host.host.querySelector('.llm-chat__operations')!.textContent).toContain('not visible yet');
+});
+
+it('revokes per-message actions at the same revision without updating the body', async () => {
+    const host = fixture({actions: {retry: vi.fn(), reconcile: vi.fn()}});
+    const prompt = user('id'); host.publish({messages: [prompt]}); await host.open();
+    const action = () => host.host.querySelector('[data-chat-action="retry"]');
+    const body = host.host.querySelector('.llm-chat__body');
+    expect(action()).toBeNull();
+    host.publish({messages: [{...prompt, allowed: ['retry']}]}); expect(action()).not.toBeNull();
+    host.publish({messages: [prompt]}); expect(action()).toBeNull();
+    expect(host.host.querySelector('.llm-chat__body')).toBe(body);
+});

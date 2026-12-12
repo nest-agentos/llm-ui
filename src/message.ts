@@ -3,7 +3,7 @@ import {MessageTiming} from './message-timing';
 import {ToolOutputGroups} from './tool-groups';
 import type {DisclosureEntry, DisclosureController} from './disclosure';
 import type { ChatMessage, ChatOptions, ConversationSnapshot, MessageTarget } from './contracts';
-import { button, presentButton, disposeAll, element, errorText } from './dom';
+import { button, presentButton, disposeAll, trackDisposal, element, errorText } from './dom';
 import type { Translate } from './i18n';
 import { PartView } from './parts';
 
@@ -25,10 +25,10 @@ export class MessageView {
     private readonly toolGroups: ToolOutputGroups;
     private readonly feedback = element('p', 'llm-chat__error');
     private readonly parts = new Map<string, PartView>();
-    private readonly retired: Promise<void>[] = [];
+    private readonly retired = new Set<Promise<void>>();
     private editor?: HTMLTextAreaElement;
     private actionSignature?: string;
-    private copySource: () => string = () => '';
+    private message!: ChatMessage;
     private readonly actionHandlers = new Map<string, () => Promise<void> | void>();
     private busy = false;
     private closed = false;
@@ -52,6 +52,8 @@ export class MessageView {
         this.element.append(this.feedback);
     }
     update(message: ChatMessage, snapshot: ConversationSnapshot): void {
+        this.message = message;
+        this.timing.update(message);
         this.element.dataset.messageId = message.id;
         if (!this.disclosureEntry) {
             this.disclosureEntry = {id: JSON.stringify([snapshot.conversationId, message.id, 'message']), element: this.element,
@@ -60,40 +62,43 @@ export class MessageView {
         this.content.update({title: this.t(message.role), preview: message.parts.flatMap(part => 'text' in part ? [part.text] : part.kind === 'tool' ? [part.summary] : []).join(' ').replace(/\s+/g, ' ').slice(0, 160)});
         this.element.dataset.role = message.role;
         this.element.dataset.state = message.state;
-        const keys = new Set<string>();
+        const groupParts = message.role !== 'tool' && !message.parts.every(part => part.kind === 'tool');
+        const keys = new Set<string>(), entries = [];
         for (const part of message.parts) {
             const key = `${part.id}:${part.kind}:${part.kind === 'extension' ? part.type : ''}`; keys.add(key);
             let view = this.parts.get(key);
             if (!view) { view = new PartView(this.options, this.t, this.rendered, this.disclosure); this.parts.set(key, view); }
-            view.update(part, { message, snapshot });
+            view.update(part, {message, snapshot});
+            entries.push({id: part.id, element: view.element, tools: groupParts && part.kind === 'tool' ? [part] : undefined,
+                continuation: message.role === 'assistant' && part.kind === 'reasoning'});
         }
         for (const [key, view] of this.parts) if (!keys.has(key)) {
-            view.element.remove(); this.retire(view.destroy()); this.parts.delete(key);
+            view.element.remove(); trackDisposal(this.retired, view.destroy()); this.parts.delete(key);
         }
-        this.toolGroups.sync(message.parts.map(part => ({id: part.id,
-            element: this.parts.get(`${part.id}:${part.kind}:${part.kind === 'extension' ? part.type : ''}`)!.element,
-            tools: message.role !== 'tool' && part.kind === 'tool' && !message.parts.every(part => part.kind === 'tool') ? [part] : undefined,
-            continuation: message.role === 'assistant' && part.kind === 'reasoning'})), JSON.stringify([snapshot.conversationId, message.id]));
+        this.toolGroups.sync(entries, JSON.stringify([snapshot.conversationId, message.id]));
         this.renderActions(message, snapshot);
     }
-    private iconButton(action: 'copy' | 'edit' | 'retry', run: () => void): HTMLButtonElement {
+    private copySource(): string {
+        return this.message.parts.flatMap(part => 'text' in part ? [part.text]
+            : part.kind === 'json' ? [JSON.stringify(part.value, null, 2)] : []).join('\n\n');
+    }
+    private iconButton(action: 'edit' | 'retry', run: () => void): HTMLButtonElement {
         return presentButton(button(this.t(action), run), action, this.options.presentButton);
     }
     renderActions(message: ChatMessage, snapshot: ConversationSnapshot): void {
-        this.timing.update(message);
-        const text = () => message.parts.flatMap(part => 'text' in part ? [part.text] : part.kind === 'json' ? [JSON.stringify(part.value, null, 2)] : []).join('\n\n');
-        this.copySource = text;
-        const target = { messageId: message.id, expectedRevision: message.revision };
         const canRetry = !!(this.options.actions.retry && message.allowed?.includes('retry') && snapshot.allowed.includes('retry'));
         const canEdit = !!(this.options.actions.edit && message.allowed?.includes('edit') && snapshot.allowed.includes('edit'));
         const hostActions = this.options.messageActions?.({message, snapshot}) ?? [];
+        const empty = !canRetry && !canEdit && !hostActions.length;
+        if (empty && this.actionSignature === '') return;
+        const target = {messageId: message.id, expectedRevision: message.revision};
         this.actionHandlers.clear();
         if (canRetry) this.actionHandlers.set('builtin:retry', () => this.run(() => this.commands.retry(target)));
-        if (canEdit) this.actionHandlers.set('builtin:edit', () => this.openEditor(target, text()));
+        if (canEdit) this.actionHandlers.set('builtin:edit', () => this.openEditor(target, this.copySource()));
         hostActions.forEach((action, index) => {
             this.actionHandlers.set(`host:${index}:${action.id}`, () => this.run(async () => {await action.run();}));
         });
-        const signature = JSON.stringify([message.role, canRetry, canEdit,
+        const signature = empty ? '' : JSON.stringify([message.role, canRetry, canEdit,
             hostActions.map(action => [action.id, action.label, !!action.disabled, action.placement ?? 'bar'])]);
         if (signature === this.actionSignature) return;
         this.actionSignature = signature;
@@ -129,7 +134,6 @@ export class MessageView {
         catch (error) { this.feedback.textContent = errorText(error); }
         finally { this.busy = false; this.element.querySelectorAll('button').forEach(node => {node.disabled = node.dataset.hostDisabled === 'true';}); }
     }
-    private retire(disposal: Promise<void>): void { void disposal.catch(() => {}); this.retired.push(disposal); }
     setActive(active: boolean): void {this.timing.setActive(active);}
     reveal(): void {
         for (let parent = this.element.parentElement; parent; parent = parent.parentElement)
@@ -139,6 +143,6 @@ export class MessageView {
     whenRendered(): Promise<void[]> {return Promise.all([...this.parts.values()].map(part => part.whenRendered()));}
     destroy(): Promise<void> {
         this.closed = true; this.timing.destroy(); this.content.destroy(); this.toolGroups.destroy(); this.stopDisclosure?.();
-        return disposeAll([...this.parts.values()].map(part => () => part.destroy()).concat(this.retired.map(task => () => task)));
+        return disposeAll([...this.parts.values()].map(part => () => part.destroy()).concat(Array.from(this.retired, task => () => task)));
     }
 }

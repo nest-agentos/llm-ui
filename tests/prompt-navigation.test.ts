@@ -4,7 +4,7 @@ import {PromptNavigator} from '../src';
 const views: PromptNavigator[] = [];
 beforeEach(() => {
     vi.stubGlobal('matchMedia', () => ({matches: false}));
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => setTimeout(() => callback(0), 0)));
     vi.stubGlobal('cancelAnimationFrame', clearTimeout);
 });
 afterEach(() => {
@@ -18,10 +18,11 @@ function fixture(count = 120, translate?: import('../src').Translation) {
     const rows = items.map(item => {const element = document.createElement('article'); history.append(element); return {id: item.id, element};});
     history.scrollTo = vi.fn();
     const earlier = vi.fn(), reveal = vi.fn(id => rows.find(row => row.id === id)?.element ?? null);
-    const view = new PromptNavigator({root, history, trigger, getRows: () => rows, reveal, earlier, locale: 'en', translate});
+    const getRows = vi.fn(() => rows);
+    const view = new PromptNavigator({root, history, trigger, getRows, reveal, earlier, locale: 'en', translate});
     views.push(view); view.update(items);
     const button = (selector: string) => root.querySelector<HTMLButtonElement>(selector)!;
-    return {root, history, trigger, items, view, earlier, reveal, button};
+    return {root, history, trigger, items, view, earlier, reveal, button, getRows, rows};
 }
 it('uses the product navigation behavior with host-owned identities and rows', () => {
     const f = fixture(); f.trigger.click();
@@ -66,4 +67,65 @@ it('uses host window names while continuing to search full prompt text', () => {
     expect(f.button('[data-prompt-id]').dataset.promptId).toBe('question-0');
     f.view.update([{id: 'question-0', name: '13:00 · Renamed summary', text: 'Hidden search needle after full long prompt'}]);
     expect(f.button('[data-prompt-id]').textContent).toContain('13:00 · Renamed summary');
+});
+
+it('reads logarithmically many prompt positions once a frame even with unordered host rows', async () => {
+    const f = fixture(1024);
+    let current = 970, reads = 0;
+    f.rows.forEach(({element}, index) => {
+        element.getBoundingClientRect = () => {reads++; return {top: index - current} as DOMRect;};
+    });
+    f.rows.reverse();
+    f.trigger.click();
+    const active = () => f.button('[aria-current="location"]').dataset.promptId;
+    expect(active()).toBe('question-970');
+    reads = 0; current = 1001;
+    f.view.update(f.items.map(item => ({...item})));
+    for (let i = 0; i < 100; i++) f.history.dispatchEvent(new Event('scroll'));
+    await new Promise(resolve => setTimeout(resolve, 1));
+    expect(active()).toBe('question-1001');
+    expect(f.root.querySelectorAll('[aria-current]')).toHaveLength(1);
+    expect(requestAnimationFrame).toHaveBeenCalledOnce();
+    expect(f.getRows).toHaveBeenCalledOnce();
+    expect(reads).toBeLessThanOrEqual(11);
+});
+
+it('cancels pending measurements on Escape and reacquires host rows on reopen', async () => {
+    const f = fixture(3);
+    f.trigger.click();
+    const read = vi.spyOn(f.history, 'getBoundingClientRect');
+    f.history.dispatchEvent(new Event('scroll'));
+    f.root.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    f.history.dispatchEvent(new Event('scroll'));
+    await new Promise(resolve => setTimeout(resolve, 1));
+    expect(f.view.isVisible).toBe(false);
+    expect(f.root.querySelector('[data-prompt-id]')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    expect(requestAnimationFrame).toHaveBeenCalledOnce();
+    f.rows.pop(); f.trigger.click();
+    expect(f.button('[aria-current]').dataset.promptId).toBe('question-1');
+});
+
+it('retains visible controls when paging state or the requested range is unchanged', () => {
+    const f = fixture(3); f.trigger.click();
+    f.view.setEarlier(true, false, '');
+    const label = f.button('[data-action="earlier"]').firstChild;
+    const latest = f.button('[data-prompt-id]');
+    f.view.setEarlier(true, false, '');
+    expect(f.button('[data-action="earlier"]').firstChild).toBe(label);
+    f.button('[data-jump="last"]').click();
+    expect(document.activeElement).toBe(latest);
+});
+
+it('reacquires re-mounted history rows even when the prompts did not change', async () => {
+    const f = fixture(3); f.trigger.click();
+    expect(f.button('[aria-current]').dataset.promptId).toBe('question-2');
+    const replacement = document.createElement('article');
+    replacement.getBoundingClientRect = () => ({top: 20} as DOMRect);
+    f.rows[2].element.replaceWith(replacement);
+    f.rows[2] = {id: f.rows[2].id, element: replacement};
+    f.history.dispatchEvent(new Event('scroll'));
+    await new Promise(resolve => setTimeout(resolve, 1));
+    expect(f.button('[aria-current]').dataset.promptId).toBe('question-1');
+    expect(f.getRows).toHaveBeenCalledTimes(2);
 });

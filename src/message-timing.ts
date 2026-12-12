@@ -6,22 +6,46 @@ interface Timing {primary?: ContentTime; details: ContentTime[]; started?: numbe
 export class MessageTiming {
     private timer?: ReturnType<typeof setTimeout>;
     private message?: ChatMessage;
+    private timing?: Timing;
     private active = true;
-    private readonly visibility = () => this.render();
-    constructor(private readonly view: ContentView, private readonly t: Translate, private readonly locale?: string) {
-        view.element.ownerDocument.addEventListener('visibilitychange', this.visibility);
+    private listening = false;
+    constructor(private readonly view: ContentView, private readonly t: Translate, private readonly locale?: string) {}
+    update(message: ChatMessage): void {
+        if (this.message && sameMessageTime(this.message, message)) {this.message = message; return;}
+        this.message = message;
+        this.timing = messageTimes(message, this.t);
+        this.view.setTimes(this.timing.primary, this.timing.details, this.locale);
+        this.refresh();
     }
-    update(message: ChatMessage): void {this.message = message; this.render();}
-    setActive(active: boolean): void {this.active = active; this.render();}
-    private render(): void {
-        clearTimeout(this.timer); const message = this.message; if (!message) return;
-        const timing = messageTimes(message, this.t);
-        this.view.setTimes(timing.primary, timing.details, this.locale);
-        this.view.status.textContent = messageStatus(message, timing, this.t);
-        if (message.state === 'streaming' && knownTime(timing.started) && this.active && !this.view.element.ownerDocument.hidden)
-            this.timer = setTimeout(() => this.render(), 1000);
+    setActive(active: boolean): void {
+        if (this.active === active) return;
+        this.active = active;
+        if (this.message?.state === 'streaming') this.refresh();
     }
-    destroy(): void {clearTimeout(this.timer); this.message = undefined; this.view.element.ownerDocument.removeEventListener('visibilitychange', this.visibility);}
+    private readonly refresh = (): void => {
+        clearTimeout(this.timer);
+        const doc = this.view.element.ownerDocument;
+        const live = this.active && this.message?.state === 'streaming' && knownTime(this.timing?.started);
+        if (live !== this.listening) {
+            if (live) doc.addEventListener('visibilitychange', this.refresh);
+            else doc.removeEventListener('visibilitychange', this.refresh);
+            this.listening = live;
+        }
+        if (!this.message || !this.timing) return;
+        const status = messageStatus(this.message, this.timing, this.t);
+        if (this.view.status.textContent !== status) this.view.status.textContent = status;
+        if (live && !doc.hidden) this.timer = setTimeout(this.refresh, 1000);
+    };
+    destroy(): void {this.message = undefined; this.timing = undefined; this.refresh();}
+}
+
+export function sameMessageTime(a: ChatMessage, b: ChatMessage): boolean {
+    return a.state === b.state && a.role === b.role && a.statusLabel === b.statusLabel && a.timestamp === b.timestamp
+        && sameTiming(a.timing, b.timing);
+}
+function sameTiming(a: ChatMessage['timing'], b: ChatMessage['timing']): boolean {
+    return a === b || (a?.submittedAt === b?.submittedAt && a?.startedAt === b?.startedAt
+        && a?.completedAt === b?.completedAt && a?.endedAt === b?.endedAt && a?.scope === b?.scope);
 }
 function messageTimes(message: ChatMessage, t: Translate): Timing {
     const times = message.timing, details: ContentTime[] = [];

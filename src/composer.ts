@@ -14,21 +14,23 @@ import {ComposerArguments} from './composer-arguments';
 import {ComposerTargets} from './composer-targets';
 import {bindChatInput, ChatInputMentions, resizeMessageInput} from '@nestos/ui-common';
 import { randomUUID } from './random';
-import type { ChatOptions, JsonValue, ChatSubmission, ComposerDraft, ConversationSnapshot, DraftAttachment } from './contracts';
+import type { AttachmentRef, ChatOptions, JsonValue, ChatSubmission, ComposerDraft, ConversationSnapshot, DraftAttachment } from './contracts';
 import { button, presentButton, element, errorText } from './dom';
 import type { Translate } from './i18n';
 
-interface Upload { readonly file: File; readonly abort: AbortController; error?: string }
+interface Upload { readonly row: HTMLElement; readonly abort: AbortController; failed?: boolean }
+type ComposerOptions = Omit<ChatOptions, 'source' | 'operations' | 'locale'> & {readonly locale?: string};
 export class Composer {
     private readonly plugins = new InputPluginRegistry<InputPluginContext, ComposerDraft>();
     readonly element = element('form', 'llm-chat__composer');
     readonly textarea = element('textarea', 'llm-chat__input');
     readonly feedback = element('p', 'llm-chat__error');
     private readonly dictation: DictationControl;
+    private readonly labels: Pick<ChatOptions, 'locale' | 'translate'>;
     readonly send: HTMLButtonElement;
     private attach!: HTMLButtonElement;
     private readonly filePicker = element('input');
-    private pickerBinding?: ChatOptions;
+    private pickerBinding?: ComposerOptions;
     private attachmentPopup?: PopupPanel;
     private readonly indicators: ComposerIndicators;
     private readonly actions = element('div', 'llm-chat__composer-actions');
@@ -64,36 +66,40 @@ export class Composer {
     private releaseImages?: () => void;
     private closed = false;
     private active = true;
-    constructor(private options: ChatOptions, private readonly t: Translate,
-        private readonly changed: (draft: ComposerDraft) => void, private readonly submit: () => void) {
+    constructor(private options: ComposerOptions, private readonly t: Translate,
+        private readonly changed: (draft?: ComposerDraft) => void, private readonly submit: () => void) {
         this.dictation = new DictationControl({textarea: this.textarea, updateText: text => this.setText(text),
             locale: options.locale, translate: options.translate, presentButton: options.presentButton,
             onDiagnostic: event => this.options.onDictationDiagnostic?.(event)});
         this.dictation.button.hidden = options.showDictation === false;
+        this.labels = {locale: options.locale === 'en' ? 'en' : 'zh-CN', translate: options.translate};
         this.indicators = new ComposerIndicators(t);
         this.attachmentList = new ComposerAttachments(this.attachments, t, options.presentButton);
         this.selection = new ComposerSelectors(options.initialDraft?.selection);
         this.draft = options.initialDraft ?? { revision: 0, textRevision: 0, text: '', attachments: [] };
         this.textarea.rows = 1; this.textarea.value = this.draft.text; this.textarea.setAttribute('aria-label', t('input'));
-        this.commands = new CommandPicker(this.textarea, text => this.setText(text), t, localPromptCommandSuggestions(options.locale, options.translate));
+        this.commands = new CommandPicker(this.textarea, text => this.setText(text), t, localPromptCommandSuggestions(this.labels.locale, options.translate));
         this.arguments = new ComposerArguments(t, input => this.publish({...this.draft, input}));
-        this.targets = new ComposerTargets(t, target => this.publish({...this.draft, target}), options);
+        this.targets = new ComposerTargets(t, target => this.publish({...this.draft, target}), this.labels);
         this.send = element('button', undefined, t('send')); this.send.type = 'submit';
         presentButton(this.send, 'send', options.presentButton);
-        const summary = element('summary', undefined, t('more')), body = element('div', 'llm-chat__input-menu-body');
-        summary.setAttribute('aria-label', t('more'));
-        const moreButton = presentButton(button(t('more'), () => {this.more.open = !this.more.open;}), 'more', options.presentButton);
-        moreButton.addEventListener('click', event => event.preventDefault()); summary.replaceChildren(moreButton);
-        body.append(this.advanced, this.menu); this.more.append(summary, body);
+        this.layout();
+        this.bind(); this.renderAttachments();
+        this.stopMenuDismiss = observePopupDismiss([this.more], () => {this.more.open = false;});
+        this.releaseImages = options.imageEditing?.subscribe?.(() => {this.imageSignature = undefined; this.refreshImages();});
+    }
+    private layout(): void {
+        const summary = element('summary'), body = element('div', 'llm-chat__input-menu-body');
+        summary.setAttribute('aria-label', this.t('more'));
+        const moreButton = element('button', undefined, this.t('more')); moreButton.type = 'button';
+        presentButton(moreButton, 'more', this.options.presentButton);
+        moreButton.addEventListener('click', event => {event.preventDefault(); this.more.open = !this.more.open;});
+        summary.append(moreButton); body.append(this.advanced, this.menu); this.more.append(summary, body);
         const choices = element('div', 'llm-chat__composer-choices');
         choices.append(this.start, this.selectors, this.targets.element, this.trailing, this.more);
         this.actions.append(this.indicators.element, choices, this.dictation.button, this.send);
-        this.more.hidden = !options.mountComposerMenu; this.textarea.placeholder = t('inputPlaceholder');
+        this.more.hidden = !this.options.mountComposerMenu; this.textarea.placeholder = this.t('inputPlaceholder');
         this.element.append(this.attachmentList.element, this.textarea, this.arguments.element, this.candidates, this.actions, this.validation, this.dictation.feedback, this.feedback);
-        this.bind(); this.renderAttachments();
-        this.stopMenuDismiss = observePopupDismiss([this.more], () => {this.more.open = false;});
-        this.resizeInput();
-        this.releaseImages = options.imageEditing?.subscribe?.(() => {this.imageSignature = undefined; this.refreshImages();});
     }
     initializePlugins(): void {
         this.plugins.replace(this.options.plugins ?? []); this.plugins.setContext(this.inputContext());
@@ -143,7 +149,7 @@ export class Composer {
         if (!this.options.attachmentMenu) {this.pickFiles(); return;}
         if (this.attachmentPopup?.isVisible) {this.attachmentPopup.hide(); return;}
         const binding = this.options, items = binding.attachmentMenu!({input: this.inputContext(), pickFiles: options => this.pickFiles(options)});
-        this.attachmentPopup ??= new PopupPanel(this.attach, {locale: binding.locale, translate: binding.translate, minWidth: 220, animated: true});
+        this.attachmentPopup ??= new PopupPanel(this.attach, {...this.labels, minWidth: 220, animated: true});
         this.attachmentPopup.show([...items], {onSelect: item => {
             if (this.options !== binding || !this.active || this.closed) return;
             const action = items.find(action => action.id === item.id);
@@ -181,22 +187,25 @@ export class Composer {
         this.publish({...this.draft, context: {revision: (this.draft.context?.revision ?? 0) + 1, value: structuredClone(value)}});
     }
     getSubmission(): ChatSubmission {
-        const input = this.arguments.resolve();
+        const input = this.arguments.resolve(), target = this.targets.target;
         return {text: this.draft.text, attachments: this.draft.attachments.map(item => item.file), selection: this.getSelection(),
-            ...(this.targets.target ? {target: this.targets.target} : {}),
+            ...(target ? {target} : {}),
             ...(input ? {input} : {}), ...(this.draft.context?.value != null ? {context: structuredClone(this.draft.context.value)} : {})};
     }
     get validInput(): boolean {
-        this.validation.textContent = '';
-        if (this.commandDraft) return !!this.draft.text.trim();
+        const issue = this.inputIssue();
+        if (this.validation.textContent !== (issue ?? '')) this.validation.textContent = issue ?? '';
+        return issue === undefined;
+    }
+    private inputIssue(): string | undefined {
+        if (this.commandDraft) return;
         const issue = this.targets.issue();
-        if (issue) {this.validation.textContent = issue; return false;}
-        if (this.arguments.issue()) return false;
-        if (!(this.targets.enabled ? this.targets.contract : this.snapshot?.inputContract) && !this.draft.text.trim() && !this.draft.attachments.length) return false;
+        if (issue) return issue;
+        if (!this.arguments.valid) return '';
+        if (!(this.targets.enabled ? this.targets.contract : this.snapshot?.inputContract) && !this.draft.text.trim() && !this.draft.attachments.length) return '';
         try {
-            const issue = this.options.validateInput?.(this.getSubmission())[0];
-            this.validation.textContent = issue ?? ''; return !issue;
-        } catch (error) {this.validation.textContent = errorText(error); return false;}
+            return this.options.validateInput?.(this.getSubmission())[0] || undefined;
+        } catch (error) {return errorText(error);}
     }
     getCommand(text = this.draft.text) {return this.commands.resolve(text);}
     getLocalPromptCommand() {return this.commands.hasChosen(this.draft.text) ? undefined : parseLocalPromptCommand(this.draft.text);}
@@ -205,13 +214,16 @@ export class Composer {
         this.dictation.button.disabled = !available || !this.active || this.options.showDictation === false;
         if (this.dictation.button.disabled) this.dictation.reset();
     }
-    setActive(active: boolean): void {this.active = active; this.setDictationAvailable(active); if (!active) {this.attachmentPopup?.hide(); this.more.open = false; this.targets.hide(); this.pickers.forEach(picker => picker.hide());} this.plugins.setActive(active); this.commands.setActive(active); if (!active) {
+    setActive(active: boolean): void {
+        this.active = active; this.setDictationAvailable(active);
+        this.plugins.setActive(active); this.commands.setActive(active);
+        if (active) {this.resizeInput(); this.refreshImages(); return;}
+        this.attachmentPopup?.hide(); this.more.open = false; this.targets.hide(); this.pickers.forEach(picker => picker.hide());
         this.mentionPicker.clear(); this.imageEdit?.abort(); this.imageRefresh?.abort(); this.imageSignature = undefined;
-    } else {this.resizeInput(); this.refreshImages();}}
-    get uploading(): boolean { return !!this.imageEdit || !!this.imageRefresh || this.imageFailure || this.uploads.size > 0; }
+    }
+    get uploading(): boolean {return this.pending || this.imageFailure;}
     setText(text: string): void {
         if (this.closed || text === this.draft.text) return;
-        this.textarea.value = text; this.commands.refresh();
         this.publish({ ...this.draft, text, textRevision: this.draft.textRevision + 1 });
     }
     configureInput(input: {selection?: Readonly<Record<string, string>>; target?: ComposerDraft['target']}, expectedRevision: number): void {
@@ -224,38 +236,68 @@ export class Composer {
     accept(submitted: ComposerDraft): void {
         if (this.draft.scopeId !== submitted.scopeId) return;
         const clear = this.draft.textRevision === submitted.textRevision && this.draft.text === submitted.text;
-        const attachments = this.draft.attachments.filter(item => !submitted.attachments.some(old => old.id === item.id
-            && old.file.id === item.file.id && (old.revision ?? 0) === (item.revision ?? 0)));
+        const attachments = this.remainingAttachments(submitted.attachments);
         const clearInput = !!submitted.input && JSON.stringify(this.draft.input) === JSON.stringify(submitted.input);
         const clearContext = !!submitted.context && submitted.context.value !== null && JSON.stringify(this.draft.context) === JSON.stringify(submitted.context);
-        if (!clear && !clearInput && !clearContext && attachments.length === this.draft.attachments.length) return;
+        const removed = attachments !== this.draft.attachments;
+        if (!clear && !clearInput && !clearContext && !removed) return;
         const text = clear ? '' : this.draft.text;
-        this.textarea.value = text; this.commands.refresh();
         this.publish({ ...this.draft, text, attachments, textRevision: this.draft.textRevision + (clear ? 1 : 0),
             ...(clearContext ? {context: {revision: this.draft.context!.revision + 1, value: null}} : {}),
             ...(clearInput ? {input: {...this.draft.input!, revision: this.draft.input!.revision + 1, json: '{}'}} : {}) });
-        this.renderAttachments();
+        if (removed) this.renderAttachments();
+    }
+    private remainingAttachments(submitted: readonly DraftAttachment[]): readonly DraftAttachment[] {
+        const current = this.draft.attachments;
+        if (!submitted.length || !current.length) return current;
+        const byId = new Map(submitted.map(item => [item.id, item]));
+        const remaining = current.filter(item => {
+            const old = byId.get(item.id);
+            return !old || old.file.id !== item.file.id || (old.revision ?? 0) !== (item.revision ?? 0);
+        });
+        return remaining.length === current.length ? current : remaining;
     }
     private publish(draft: ComposerDraft): void {
+        const textChanged = draft.text !== this.draft.text;
         this.draft = { ...draft, revision: this.draft.revision + 1 };
-        this.resizeInput();
+        if (textChanged) {
+            if (this.textarea.value !== draft.text) this.textarea.value = draft.text;
+            this.commands.refresh(); this.resizeInput();
+        }
         this.changed(this.draft);
     }
     async addFiles(files: readonly File[]): Promise<void> {
-        if (this.closed || !this.options.upload) return;
-        await Promise.all(files.map(file => this.upload(randomUUID(), file)));
+        if (this.closed || !this.options.upload || !files.length) return;
+        const uploads = files.map(file => this.upload(randomUUID(), file));
+        this.changed();
+        await Promise.all(uploads);
     }
-    private async upload(id: string, file: File): Promise<void> {
-        const entry: Upload = { file, abort: new AbortController() };
-        this.uploads.set(id, entry); this.renderAttachments(); this.changed(this.draft);
-        try {
-            const ref = await this.prepareUpload(file, entry.abort.signal);
+    private async upload(id: string, file: File, row = element('div')): Promise<void> {
+        const entry: Upload = {row, abort: new AbortController()};
+        this.uploads.set(id, entry);
+        const label = element('span', undefined, `${file.name}: ${this.t('upload')}`);
+        row.dataset.uploadId = id;
+        row.replaceChildren(label, button(this.t('remove'), () => {
+            if (this.uploads.get(id) !== entry) return;
+            this.uploads.delete(id); row.remove(); entry.abort.abort(); this.changed();
+        }));
+        if (!row.parentNode) this.attachments.append(row);
+        let ref: AttachmentRef;
+        try {ref = await this.prepareUpload(file, entry.abort.signal);}
+        catch (error) {
             if (this.closed || this.uploads.get(id) !== entry) return;
-            this.uploads.delete(id);
-            this.publish({ ...this.draft, attachments: [...this.draft.attachments, { id, file: ref }] });
-        } catch (error) {
-            if (!this.closed && this.uploads.get(id) === entry) entry.error = errorText(error);
-        } finally { if (!this.closed) { this.renderAttachments(); this.changed(this.draft); } }
+            entry.failed = true; label.textContent = `${file.name}: ${errorText(error)}`;
+            row.append(button(this.t('retry'), () => {
+                if (this.uploads.get(id) !== entry) return;
+                void this.upload(id, file, row); this.changed();
+            }));
+            this.changed(); return;
+        }
+        if (this.closed || this.uploads.get(id) !== entry) return;
+        this.uploads.delete(id); row.remove();
+        const item = {id, file: ref}, attachments = [...this.draft.attachments, item];
+        this.publish({...this.draft, attachments});
+        if (!this.closed && this.draft.attachments === attachments) this.attachment(item);
     }
     private async prepareUpload(file: File, signal: AbortSignal) {
         const images = file.type.startsWith('image/') ? this.options.imageEditing : undefined;
@@ -263,6 +305,7 @@ export class Composer {
             signal.throwIfAborted(); const revision = images?.getRevision?.();
             try {
                 const prepared = await images?.prepare?.(file, {signal}) ?? file;
+                signal.throwIfAborted();
                 const ref = await this.options.upload!(prepared, {signal});
                 await images?.uploaded?.(prepared, ref, {signal}); signal.throwIfAborted();
                 if (revision === images?.getRevision?.()) return ref;
@@ -270,29 +313,18 @@ export class Composer {
         }
     }
     private renderAttachments(): void {
-        this.attachmentList.update(this.draft.attachments.length + this.uploads.size, this.uploads.size > 0, this.imageFailure || [...this.uploads.values()].some(upload => !!upload.error));
-        this.attachments.replaceChildren();
+        this.attachments.replaceChildren(...Array.from(this.uploads.values(), entry => entry.row));
         for (const item of this.draft.attachments) this.attachment(item);
-        for (const [id, upload] of this.uploads) {
-            const row = element('div', undefined, `${upload.file.name}: ${upload.error ?? this.t('upload')}`);
-            row.dataset.uploadId = id;
-            row.append(button(this.t('remove'), () => { upload.abort.abort(); this.uploads.delete(id); this.renderAttachments(); this.changed(this.draft); }));
-            if (upload.error) row.append(button(this.t('retry'), () => { void this.upload(id, upload.file); }));
-            this.attachments.append(row);
-        }
     }
     private attachment(item: DraftAttachment): void {
         const row = element('div', undefined, item.file.name); row.dataset.attachmentId = item.id;
         if (this.options.imageEditing && item.file.mimeType?.startsWith('image/')) row.append(button(this.t('edit'), () => {void this.editImages(item.id);}));
-        row.append(button(this.t('remove'), () => {
-            this.publish({ ...this.draft, attachments: this.draft.attachments.filter(value => value.id !== item.id) });
-            this.renderAttachments();
-        }));
+        row.append(button(this.t('remove'), () => this.removeAttachment({id: item.id, fileId: item.file.id, revision: item.revision ?? 0})));
         for (const action of this.options.attachmentActions?.(item) ?? []) {
             const control = button(action.label, () => {void Promise.resolve().then(() => action.run()).catch(error => {if (!this.closed) this.feedback.textContent = errorText(error);});});
             control.dataset.chatAction = action.id; control.disabled = !!action.disabled; row.append(control);
         }
-        this.attachments.append(row);
+        this.attachments.insertBefore(row, this.uploads.values().next().value?.row ?? null);
     }
     removeAttachment(target: {id: string; fileId: string; revision: number}): boolean {
         if (this.closed || !this.draft.attachments.some(item => item.id === target.id && item.file.id === target.fileId && (item.revision ?? 0) === target.revision)) return false;
@@ -300,22 +332,33 @@ export class Composer {
     }
     private async editImages(activeId: string): Promise<void> {
         if (this.closed || this.imageEdit || !this.options.imageEditing) return;
-        const operation = this.imageEdit = new AbortController(); this.changed(this.draft);
+        const operation = this.imageEdit = new AbortController(); this.changed();
         const items = this.draft.attachments.filter(item => item.file.mimeType?.startsWith('image/'));
         try {
             const changes = await this.options.imageEditing.edit(items, activeId, {signal: operation.signal});
             if (this.closed || operation.signal.aborted || !changes?.length) return;
             this.replaceImages(changes);
         } catch (error) {if (!this.closed && !operation.signal.aborted) this.feedback.textContent = errorText(error);}
-        finally {if (this.imageEdit === operation) this.imageEdit = undefined; if (!this.closed) {this.refreshImages(); this.changed(this.draft);}}
+        finally {
+            if (this.imageEdit === operation) {
+                this.imageEdit = undefined;
+                if (!this.closed) this.changed();
+            }
+        }
     }
     private replaceImages(changes: NonNullable<Awaited<ReturnType<NonNullable<ChatOptions['imageEditing']>['edit']>>>): void {
-        if (new Set(changes.map(change => change.id)).size !== changes.length || changes.some(change =>
-            !this.draft.attachments.some(item => item.id === change.id && item.file.id === change.expectedFileId
-                && (item.revision ?? 0) === change.expectedRevision))) throw new Error(this.t('commandUnavailable'));
         if (!changes.length) return;
-        const attachments = this.draft.attachments.map(item => {const change = changes.find(value => value.id === item.id);
-            return change ? {...item, file: change.file, revision: (item.revision ?? 0) + 1} : item;});
+        const pending = new Map(changes.map(change => [change.id, change]));
+        if (pending.size !== changes.length) throw new Error(this.t('commandUnavailable'));
+        const attachments = this.draft.attachments.map(item => {
+            const change = pending.get(item.id);
+            if (!change) return item;
+            if (item.file.id !== change.expectedFileId || (item.revision ?? 0) !== change.expectedRevision)
+                throw new Error(this.t('commandUnavailable'));
+            pending.delete(item.id);
+            return {...item, file: change.file, revision: change.expectedRevision + 1};
+        });
+        if (pending.size) throw new Error(this.t('commandUnavailable'));
         this.imageSignature = JSON.stringify([this.options.imageEditing?.getRevision?.(), attachments.filter(item => item.file.mimeType?.startsWith('image/'))]);
         this.publish({...this.draft, attachments}); this.renderAttachments();
     }
@@ -328,23 +371,24 @@ export class Composer {
         try {revision = port.getRevision?.();} catch (error) {
             const failed = JSON.stringify(['invalid-policy', items, errorText(error)]);
             if (this.imageSignature !== failed) {this.imageSignature = failed; this.imageFailure = true;
-                this.feedback.textContent = errorText(error); this.changed(this.draft);}
+                this.feedback.textContent = errorText(error); this.changed();}
             return;
         }
         const signature = JSON.stringify([revision, items]);
         if (signature === this.imageSignature) return;
         this.imageSignature = signature; this.imageRefresh?.abort(); this.imageFailure = false;
-        const operation = this.imageRefresh = new AbortController(); this.changed(this.draft);
+        const operation = this.imageRefresh = new AbortController(); this.changed();
         void port.refresh(items, {signal: operation.signal}).then(changes => {
+            if (operation.signal.aborted || this.closed) return;
             if (revision !== port.getRevision?.()) {this.imageSignature = undefined; return;}
-            if (!this.closed && !operation.signal.aborted && changes) this.replaceImages(changes);
+            if (changes) this.replaceImages(changes);
         }).catch(error => {
             if (!this.closed && !operation.signal.aborted) {this.imageFailure = true; this.feedback.textContent = errorText(error);
                 this.feedback.append(button(this.t('retry'), () => {this.imageSignature = undefined; this.refreshImages();}));}
         }).finally(() => {
             if (this.imageRefresh !== operation) return;
             this.imageRefresh = undefined;
-            if (!this.closed) {this.refreshImages(); this.changed(this.draft);}
+            if (!this.closed) this.changed();
         });
     }
     update(snapshot: ConversationSnapshot, canSend: boolean, localCommand = false): void {
@@ -352,16 +396,25 @@ export class Composer {
         if (!this.observingResize) {
             globalThis.addEventListener('resize', this.resizeInput); this.observingResize = true; this.resizeInput();
         }
-        this.refreshImages();
-        this.indicators.update(snapshot.composerIndicators, snapshot.canRefreshComposerIndicators ? this.options.actions.refreshComposerIndicators : undefined);
+        this.refreshImages(); this.updateControls(snapshot);
+        const valid = localCommand || this.validInput;
+        const disabled = !canSend || this.uploading || !valid;
+        if (this.send.disabled !== disabled) this.send.disabled = disabled;
+        this.attachmentList.update(this.draft.attachments.length + this.uploads.size, this.uploads.size > 0, this.imageFailure || this.failedUpload());
+    }
+    private updateControls(snapshot: ConversationSnapshot): void {
+        const previous = this.snapshot;
+        if (!previous || previous.composerIndicators !== snapshot.composerIndicators || previous.canRefreshComposerIndicators !== snapshot.canRefreshComposerIndicators)
+            this.indicators.update(snapshot.composerIndicators, snapshot.canRefreshComposerIndicators ? this.options.actions.refreshComposerIndicators : undefined);
         this.snapshot = snapshot; this.commands.update(snapshot.commands);
         this.updateSend(snapshot);
+        if (!this.selectorSignature || previous?.selectors !== snapshot.selectors) this.renderSelectors();
         this.targets.update(snapshot.callTargets, this.draft.target);
         this.arguments.update(this.targets.enabled ? this.targets.contract : snapshot.inputContract, this.draft.input, this.options.inputPresentation);
-        this.renderSelectors();
-        const valid = localCommand || this.validInput;
-        this.send.disabled = !canSend || this.uploading || !valid;
-        this.attachmentList.update(this.draft.attachments.length + this.uploads.size, this.uploads.size > 0, this.imageFailure || [...this.uploads.values()].some(upload => !!upload.error));
+    }
+    private failedUpload(): boolean {
+        for (const upload of this.uploads.values()) if (upload.failed) return true;
+        return false;
     }
     private updateSend(snapshot: ConversationSnapshot): void {
         const action = this.options.resolveSubmissionMode?.(this.draft, snapshot) ?? snapshot.submissionMode ?? 'send';
@@ -396,7 +449,7 @@ export class Composer {
             });
             (selector.placement === 'more' ? this.advanced : selector.placement === 'end' ? this.trailing : this.selectors).append(label);
             if (selector.placement !== 'more') {
-                const picker = new SelectPicker(label.querySelector('select')!, selector.label, this.options);
+                const picker = new SelectPicker(label.querySelector('select')!, selector.label, this.labels);
                 label.append(picker.trigger); this.pickers.push(picker);
             }
         }

@@ -20,29 +20,37 @@ function textEntries(body: HTMLElement): { text: string; entries: TextEntry[] } 
     return { text, entries };
 }
 
-/** Literal, case-insensitive matching retains offsets across inline Markdown elements. */
-export function highlightContent(history: HTMLElement, query: string, contents?: readonly SearchContent[]): ContentMatch[] {
-    const results: ContentMatch[] = [];
-    if (!query) return results;
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const items = contents ?? [...history.querySelectorAll<HTMLElement>('.llm-chat__body')].map(element => ({
+export function searchContents(history: HTMLElement): SearchContent[] {
+    return [...history.querySelectorAll<HTMLElement>('.llm-chat__body')].map(element => ({
         id: element.closest<HTMLElement>('[data-message-id]')!.dataset.messageId!, element,
     }));
-    for (const { id: messageId, element: body } of items) {
-        const { text, entries } = textEntries(body);
-        const matches = [...text.matchAll(new RegExp(escaped, 'giu'))].map(match => ({
-            messageId, offset: match.index!, end: match.index! + match[0].length, marks: [] as HTMLElement[],
-        }));
-        let cursor = 0;
-        for (const entry of entries) {
-            while (cursor < matches.length && matches[cursor].end <= entry.start) cursor++;
-            const overlaps = [];
-            for (let index = cursor; index < matches.length && matches[index].offset < entry.end; index++) overlaps.push(matches[index]);
-            if (overlaps.length) markEntry(entry, overlaps);
-        }
-        results.push(...matches);
+}
+
+export function searchPattern(query: string): RegExp {
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(escaped, 'giu');
+}
+
+export function highlightContent(history: HTMLElement, query: string, contents?: readonly SearchContent[]): ContentMatch[] {
+    if (!query) return [];
+    const pattern = searchPattern(query);
+    return (contents ?? searchContents(history)).flatMap(item => highlightRow(item, pattern));
+}
+
+/** Literal, case-insensitive matching retains offsets across inline Markdown elements. */
+export function highlightRow({id: messageId, element: body}: SearchContent, pattern: RegExp): ContentMatch[] {
+    const { text, entries } = textEntries(body);
+    const matches = [...text.matchAll(pattern)].map(match => ({
+        messageId, offset: match.index!, end: match.index! + match[0].length, marks: [] as HTMLElement[],
+    }));
+    let cursor = 0;
+    for (const entry of entries) {
+        while (cursor < matches.length && matches[cursor].end <= entry.start) cursor++;
+        const overlaps = [];
+        for (let index = cursor; index < matches.length && matches[index].offset < entry.end; index++) overlaps.push(matches[index]);
+        if (overlaps.length) markEntry(entry, overlaps);
     }
-    return results;
+    return matches;
 }
 
 function markEntry(entry: TextEntry, matches: readonly (ContentMatch & { end: number })[]): void {
@@ -51,7 +59,7 @@ function markEntry(entry: TextEntry, matches: readonly (ContentMatch & { end: nu
     for (const match of matches) {
         const start = Math.max(match.offset, entry.start) - entry.start, end = Math.min(match.end, entry.end) - entry.start;
         fragment.append(document.createTextNode(text.slice(offset, start)));
-        const mark = document.createElement('mark'); mark.className = 'llm-chat__search-match'; mark.textContent = text.slice(start, end);
+        const mark = document.createElement('mark'); mark.className = 'llm-chat__search-match'; mark.dataset.active = 'false'; mark.textContent = text.slice(start, end);
         match.marks.push(mark); fragment.append(mark); offset = end;
     }
     fragment.append(document.createTextNode(text.slice(offset))); entry.node.replaceWith(fragment);
