@@ -123,6 +123,16 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
         this.bindDashboardEvents();
         await this.loadDashboardData();
     }
+    private history?: {load(from: number, until: number): void; dispose(): void};
+    private updateHistory(): void {
+        const {dateFrom,dateTo} = this.getDateRange(this.activePeriod);
+        this.history?.load(Date.parse(dateFrom), Date.parse(dateTo) + 86400000);
+    }
+    protected override clearListeners(): void {
+        this.history?.dispose();
+        this.history = undefined;
+        super.clearListeners();
+    }
     private bindObservations(): void {
         const source = this.settingsRuntime.costObservations?.(this.container.ownerDocument);
         if (!source) return;
@@ -131,13 +141,19 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
         details.className = 'cost-fold';
         summary.textContent = t('settings.cost.harness');
         body.className = 'cost-harness-list';
-        details.append(summary, body);
+        const history = document.createElement('div');
+        details.append(summary, history, body);
         this.container.querySelector('#cost-panel-dashboard')!.before(details);
         const update = () => {
             if (details.open) source.render(body);
             else body.replaceChildren();
         };
-        this.addEventListener(details, 'toggle', update);
+        this.addEventListener(details, 'toggle', () => {
+            this.history?.dispose();
+            this.history = details.open ? this.options.mountCostHistory?.(history) : undefined;
+            this.updateHistory();
+            update();
+        });
         this.addEventListener(source, 'change', update);
     }
     private bindFoldEvents(): void {
@@ -191,6 +207,7 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
                 if (p === this.activePeriod)
                     return;
                 this.activePeriod = p;
+                this.updateHistory();
                 timeBtns.forEach(b => {
                     const active = (b as HTMLElement).dataset.period === p;
                     b.classList.toggle('cost-time-btn--active', active);

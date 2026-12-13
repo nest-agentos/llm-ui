@@ -12,6 +12,7 @@ export interface EditorHostContext extends SettingsHostContext {
     requestDelete?(targets: Array<{kind: 'entity'; entityType: 'provider'|'connection'|'mcp'|'system-prompt'; id: string}>): Promise<void>;
 }
 export interface EditorOptions extends SettingsEditorOptions {
+    mountCostHistory?(root: HTMLElement): {load(from: number, until: number): void; dispose(): void};
     hostContext?: EditorHostContext;
     navigation?: SettingsNavigation;
     relatedConfiguration?(id:string): {label:string;open(service:IConnectionService):Promise<void>}|undefined;
