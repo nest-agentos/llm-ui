@@ -125,9 +125,29 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
                 </details>
             </div>
         `;
+        this.bindObservations();
         this.bindFoldEvents();
         this.bindDashboardEvents();
         await this.loadDashboardData();
+    }
+    private bindObservations(): void {
+        const source = this.settingsRuntime.costObservations?.(this.container.ownerDocument);
+        if (!source) return;
+        const {t} = this.settingsRuntime.presentation;
+        const details = document.createElement('details'), summary = document.createElement('summary');
+        const hint = document.createElement('p'), body = document.createElement('div');
+        details.className = 'cost-fold';
+        summary.textContent = t('settings.cost.harness');
+        hint.className = 'cost-fold__hint';
+        hint.textContent = t('settings.cost.harnessHint');
+        details.append(summary, hint, body);
+        this.container.querySelector('#cost-panel-dashboard')!.before(details);
+        const update = () => {
+            if (details.open) source.render(body);
+            else body.replaceChildren();
+        };
+        this.addEventListener(details, 'toggle', update);
+        this.addEventListener(source, 'change', update);
     }
     private bindFoldEvents(): void {
         const pricing = this.container.querySelector<HTMLDetailsElement>('#cost-panel-pricing')!;

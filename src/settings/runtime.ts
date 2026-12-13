@@ -17,6 +17,7 @@ export interface SettingsPresentation {
     SKILL_TYPE_META:Readonly<Record<string,Meta>>;STATUS_META:Readonly<Record<string,{color:string;dot:string}>>;
 }
 export interface SettingsHost {
+    costObservations?(owner: Document): EventTarget & {render(root: HTMLElement): void};
     presentation:SettingsPresentation;
     rules:SettingsRules;
     codecs:{yaml:{load(text:string):unknown;dump(value:unknown,options?:{lineWidth?:number;noRefs?:boolean}):string}};
