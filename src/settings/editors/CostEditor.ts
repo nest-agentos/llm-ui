@@ -22,6 +22,7 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
     private dashboardGeneration = 0;
     private trendGeneration = 0;
     private filterProviderId = '';
+    private pricingQuery = '';
     private editablePricing: ModelPricingEntry[] = [];
     private pricingInitialized = false;
     private expandedPricingIdx: number | null = null;
@@ -32,17 +33,12 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
         this.pricingInitialized = false;
         this.clearListeners();
         this.container.innerHTML = `
-            <div class="settings-page">
-                <div class="settings-page__header">
-                    <div>
+            <div class="settings-page cost-page">
+                <div class="settings-page__header cost-header">
+                    <div class="cost-header__meta">
                         <h2 class="settings-page__title">${dependencies(runtime).t('settings.cost.title')}</h2>
-                        <p class="settings-page__description">
-                            ${dependencies(runtime).t('settings.cost.scope')}
-                        </p>
+                        <p class="settings-page__description">${dependencies(runtime).t('settings.cost.scope')}</p>
                     </div>
-                </div>
-
-                <div id="cost-panel-dashboard">
                     <div class="cost-filters">
                         <div class="cost-filters__time" role="group" aria-label="时间范围">
                             <button class="cost-time-btn${this.activePeriod === 'today' ? ' cost-time-btn--active' : ''}" data-period="today" aria-pressed="${this.activePeriod === 'today'}">今日</button>
@@ -53,69 +49,66 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
                             <option value="">All Providers</option>
                         </select>
                     </div>
+                </div>
 
+                <div id="cost-panel-dashboard">
                     <div id="cost-summary-grid" class="cost-summary-grid">
                         ${this.renderSummaryPlaceholder()}
                     </div>
 
                     <details class="cost-fold" id="cost-trend-details">
                         <summary>${dependencies(runtime).t('settings.cost.trend')}</summary>
-                        <p class="cost-fold__hint">${dependencies(runtime).t('settings.cost.trendHelp')}</p>
-                        <div class="cost-filters__time" role="group" aria-label="${dependencies(runtime).t('settings.cost.granularity')}">
-                            <button class="cost-time-btn${this.trendPeriod === 'day' ? ' cost-time-btn--active' : ''}" data-trend="day" aria-pressed="${this.trendPeriod === 'day'}">${dependencies(runtime).t('settings.cost.day')}</button>
-                            <button class="cost-time-btn${this.trendPeriod === 'month' ? ' cost-time-btn--active' : ''}" data-trend="month" aria-pressed="${this.trendPeriod === 'month'}">${dependencies(runtime).t('settings.cost.month')}</button>
+                        <div class="cost-fold__bar">
+                            <div class="cost-filters__time" role="group" aria-label="${dependencies(runtime).t('settings.cost.granularity')}">
+                                <button class="cost-time-btn${this.trendPeriod === 'day' ? ' cost-time-btn--active' : ''}" data-trend="day" aria-pressed="${this.trendPeriod === 'day'}">${dependencies(runtime).t('settings.cost.day')}</button>
+                                <button class="cost-time-btn${this.trendPeriod === 'month' ? ' cost-time-btn--active' : ''}" data-trend="month" aria-pressed="${this.trendPeriod === 'month'}">${dependencies(runtime).t('settings.cost.month')}</button>
+                            </div>
                         </div>
                         <div id="cost-trend-chart" aria-live="polite"></div>
                     </details>
                     <details class="cost-fold">
                         <summary>${dependencies(runtime).t('settings.cost.breakdown')}</summary>
-                    <div class="cost-section">
-                        <h3 class="cost-section__title">按 Provider 分组</h3>
-                        <div id="cost-provider-breakdown" class="cost-provider-list">
-                            <div class="cost-loading">加载中...</div>
+                        <div class="cost-section">
+                            <h3 class="cost-section__title">按 Provider</h3>
+                            <div id="cost-provider-breakdown" class="cost-provider-list">
+                                <div class="cost-loading">加载中...</div>
+                            </div>
                         </div>
-                    </div>
-
-                    <div class="cost-section">
-                        <h3 class="cost-section__title">Top 10 Sessions（按费用降序）</h3>
-                        <div class="cost-table-wrapper">
-                            <table class="cost-table">
-                                <thead>
-                                    <tr>
-                                        <th>Session ID</th>
-                                        <th>Provider</th>
-                                        <th>Model</th>
-                                        <th>费用 (USD)</th>
-                                        <th>Tokens</th>
-                                        <th>请求数</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="cost-top-sessions">
-                                    <tr><td colspan="6" class="cost-loading">加载中...</td></tr>
-                                </tbody>
-                            </table>
+                        <div class="cost-section">
+                            <h3 class="cost-section__title">Top 10 Sessions</h3>
+                            <div class="cost-table-wrapper">
+                                <table class="cost-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Session</th>
+                                            <th>Provider / Model</th>
+                                            <th>费用</th>
+                                            <th>Tokens</th>
+                                            <th>请求</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="cost-top-sessions">
+                                        <tr><td colspan="5" class="cost-loading">加载中...</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
-                    </div>
                     </details>
                 </div>
 
                 <details class="cost-fold" id="cost-panel-pricing">
                     <summary>${dependencies(runtime).t('settings.cost.pricing')}</summary>
-                    <p class="cost-fold__hint">${dependencies(runtime).t('settings.cost.pricingHelp')}</p>
                     <div class="cost-pricing-toolbar">
-                        <p class="cost-pricing-toolbar__desc">
-                            ${dependencies(runtime).t('settings.autosave.hint')}
-                        </p>
+                        <input class="cost-pricing-search" id="cost-pricing-search" type="search" placeholder="搜索模型 ID 或别名…" aria-label="搜索模型定价" value="${this.escapeHtml(this.pricingQuery)}">
                         <div class="cost-pricing-toolbar__actions">
-                            <button class="settings-btn settings-btn--secondary" id="btn-add-pricing">+ 添加条目</button>
+                            <button class="settings-btn settings-btn--secondary" id="btn-add-pricing">+ 添加</button>
                             <button class="settings-btn settings-btn--secondary" id="btn-reset-pricing" title="恢复为内置默认定价表">恢复默认</button>
-
                         </div>
                     </div>
                     <div class="cost-pricing-list" id="cost-pricing-list">
                         <div class="cost-pricing-header">
-                            <span>逻辑 ID / 别名（names）</span>
-                            <span>价格（USD/M tokens）: Input · Output · Cache Write · Cache Read</span>
+                            <span>模型 ID</span>
+                            <span>USD / 1M Tokens（In · Out · Cache W · Cache R）</span>
                             <span></span>
                         </div>
                         <div id="cost-pricing-rows">
@@ -134,13 +127,11 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
         const source = this.settingsRuntime.costObservations?.(this.container.ownerDocument);
         if (!source) return;
         const {t} = this.settingsRuntime.presentation;
-        const details = document.createElement('details'), summary = document.createElement('summary');
-        const hint = document.createElement('p'), body = document.createElement('div');
+        const details = document.createElement('details'), summary = document.createElement('summary'), body = document.createElement('div');
         details.className = 'cost-fold';
         summary.textContent = t('settings.cost.harness');
-        hint.className = 'cost-fold__hint';
-        hint.textContent = t('settings.cost.harnessHint');
-        details.append(summary, hint, body);
+        body.className = 'cost-harness-list';
+        details.append(summary, body);
         this.container.querySelector('#cost-panel-dashboard')!.before(details);
         const update = () => {
             if (details.open) source.render(body);
@@ -227,7 +218,7 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
         if (breakdownEl)
             breakdownEl.innerHTML = '<div class="cost-loading">加载中...</div>';
         if (sessionsEl)
-            sessionsEl.innerHTML = '<tr><td colspan="6" class="cost-loading">加载中...</td></tr>';
+            sessionsEl.innerHTML = '<tr><td colspan="5" class="cost-loading">加载中...</td></tr>';
         const { dateFrom, dateTo } = this.getDateRange(this.activePeriod);
         const filter: {
             dateFrom?: string;
@@ -249,7 +240,7 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
             if (breakdownEl)
                 breakdownEl.textContent = dependencies(runtime).t('settings.cost.loadFailed');
             if (sessionsEl)
-                sessionsEl.innerHTML = `<tr><td colspan="6">${dependencies(runtime).t('settings.cost.loadFailed')}</td></tr>`;
+                sessionsEl.innerHTML = `<tr><td colspan="5">${dependencies(runtime).t('settings.cost.loadFailed')}</td></tr>`;
             return;
         }
         if (generation !== this.dashboardGeneration || !summaryEl?.isConnected)
@@ -421,35 +412,29 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
         const maxCost = sorted[0]?.[1]?.cost ?? 1;
         return sorted.map(([providerId, data]) => {
             const pct = maxCost > 0 ? (data.cost / maxCost) * 100 : 0;
-            const totalPct = totalCost > 0 ? ((data.cost / totalCost) * 100).toFixed(1) : '0';
+            const totalPct = totalCost > 0 ? ((data.cost / totalCost) * 100).toFixed(0) : '0';
             return `
                 <div class="cost-provider-row">
                     <div class="cost-provider-row__name" title="${this.escapeHtml(providerId)}">${this.escapeHtml(providerId)}</div>
                     <div class="cost-provider-row__bar">
                         <div class="cost-provider-row__bar-fill" style="width:${pct.toFixed(1)}%"></div>
                     </div>
-                    <div class="cost-provider-row__cost">${this.formatCost(data.cost)} <span style="font-size:0.75rem;font-weight:400;color:var(--st-text-secondary)">(${totalPct}%)</span></div>
-                    <div class="cost-provider-row__tokens">In: ${this.formatTokens(data.inputTokens)} · Out: ${this.formatTokens(data.outputTokens)} · ${data.requests} 请求</div>
+                    <div class="cost-provider-row__cost">${this.formatCost(data.cost)} <span>(${totalPct}%)</span></div>
+                    <div class="cost-provider-row__tokens">${this.formatTokens(data.inputTokens + data.outputTokens)} · ${data.requests} 次</div>
                 </div>
             `;
         }).join('');
     }
     private renderTopSessions(sessions: SessionAgg[]): string {
         if (sessions.length === 0) {
-            return '<tr><td colspan="6" class="cost-empty">该时间段内暂无 Session 费用记录</td></tr>';
+            return '<tr><td colspan="5" class="cost-empty">暂无 Session 费用记录</td></tr>';
         }
         return sessions.map((s, i) => `
             <tr>
-                <td><span class="cost-table__session-id" title="${this.escapeHtml(s.sessionId)}">#${i + 1} ${this.truncateId(s.sessionId)}</span></td>
-                <td>${this.escapeHtml(s.providerId)}</td>
-                <td><span class="cost-table__model" title="${this.escapeHtml(s.modelId)}">${this.escapeHtml(s.modelId)}</span></td>
+                <td><span class="cost-table__session-id" title="${this.escapeHtml(s.sessionId)}">#${i + 1} ${this.truncateId(s.sessionId, 12)}</span></td>
+                <td><span class="cost-table__model" title="${this.escapeHtml(s.providerId + ' / ' + s.modelId)}">${this.escapeHtml(s.providerId)} · ${this.escapeHtml(s.modelId)}</span></td>
                 <td class="cost-table__cost">${this.formatCost(s.cost)}</td>
-                <td>
-                    <div class="cost-token-badges">
-                        <span class="cost-token-badge cost-token-badge--input" title="Input">${this.formatTokens(s.inputTokens)}</span>
-                        <span class="cost-token-badge cost-token-badge--output" title="Output">${this.formatTokens(s.outputTokens)}</span>
-                    </div>
-                </td>
+                <td><span class="cost-table__tokens">${this.formatTokens(s.inputTokens)} / ${this.formatTokens(s.outputTokens)}</span></td>
                 <td>${s.requests}</td>
             </tr>
         `).join('');
@@ -523,9 +508,13 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
             container.innerHTML = '<div class="cost-empty">暂无定价条目，点击「添加条目」创建</div>';
             return;
         }
+        const query = this.pricingQuery.trim().toLowerCase();
+        const matches = (entry: ModelPricingEntry) => !query || entry.id.toLowerCase().includes(query)
+            || (entry.names ?? []).some(n => n.toLowerCase().includes(query))
+            || (entry.fallbackFor ?? []).some(f => f.toLowerCase().includes(query));
         // Separate default row from normal rows; default always renders last
-        const normalEntries = this.editablePricing.filter(e => e.id !== 'default');
-        const defaultEntry = this.editablePricing.find(e => e.id === 'default');
+        const normalEntries = this.editablePricing.filter(e => e.id !== 'default' && matches(e));
+        const defaultEntry = this.editablePricing.find(e => e.id === 'default' && matches(e));
         const normalHtml = normalEntries.map((entry) => {
             const idx = this.editablePricing.indexOf(entry);
             return this.renderPricingRow(entry, idx, false);
@@ -533,7 +522,7 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
         const defaultHtml = defaultEntry
             ? this.renderPricingRow(defaultEntry, this.editablePricing.indexOf(defaultEntry), true)
             : '';
-        container.innerHTML = normalHtml + defaultHtml;
+        container.innerHTML = (normalHtml + defaultHtml) || '<div class="cost-empty">无匹配定价条目</div>';
     }
     private renderPricingRow(entry: ModelPricingEntry, idx: number, isDefault: boolean): string {
         const runtime = this.settingsRuntime;
@@ -544,38 +533,39 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
             : `<input class="cost-pricing-row__id-input" type="text"
                       data-idx="${idx}" data-field="id"
                       value="${this.escapeHtml(entry.id)}"
-                      placeholder="逻辑 ID，如 claude-opus"
+                      placeholder="模型 ID"
                       aria-label="模型逻辑 ID">`;
         const idCell = `
             <div class="cost-pricing-row__id-toggle" data-idx="${idx}" role="button" tabindex="0" aria-expanded="${isExpanded}">
                 ${idInner}
-                <span class="cost-pricing-expand-icon">${isExpanded ? '▲' : '▼'}</span>
+                <span class="cost-pricing-expand-icon" title="别名与命中详情">${isExpanded ? '▲' : '▼'}</span>
             </div>
-            ${!isDefault ? `<input class="cost-pricing-row__names-input" type="text"
-                   data-idx="${idx}" data-field="names"
-                   value="${namesVal}"
-                   placeholder="别名，逗号分隔，支持 * 通配符，如 claude-opus-*"
-                   aria-label="模型名称别名">` : ''}
         `;
-        const fallbackInput = isDefault ? '' : `<input class="cost-pricing-row__names-input" type="text"
-            data-idx="${idx}" data-field="fallbackFor" value="${this.escapeHtml((entry.fallbackFor ?? []).join(', '))}"
-            placeholder="${this.escapeHtml(dependencies(runtime).t('settings.cost.providerDefault'))}" aria-label="${this.escapeHtml(dependencies(runtime).t('settings.cost.providerDefault'))}">`;
         const deleteBtn = isDefault
             ? `<span class="cost-pricing-row__no-delete" title="default 行不可删除">—</span>`
             : `<button class="settings-btn settings-btn--danger btn-delete-pricing" data-idx="${idx}" title="删除此条目">删除</button>`;
+        const extraFields = !isDefault ? `
+            <div class="cost-pricing-extra">
+                <input class="cost-pricing-row__names-input" type="text" data-idx="${idx}" data-field="names"
+                       value="${namesVal}" placeholder="别名（逗号分隔，支持 * 通配符）" aria-label="模型名称别名">
+                <input class="cost-pricing-row__names-input" type="text" data-idx="${idx}" data-field="fallbackFor"
+                       value="${this.escapeHtml((entry.fallbackFor ?? []).join(', '))}"
+                       placeholder="${this.escapeHtml(dependencies(runtime).t('settings.cost.providerDefault'))}"
+                       aria-label="${this.escapeHtml(dependencies(runtime).t('settings.cost.providerDefault'))}">
+            </div>` : '';
         const hitsHtml = isExpanded
-            ? `<div class="cost-pricing-hits" data-hits-for="${idx}">${this.renderPricingHits(entry)}</div>`
+            ? `<div class="cost-pricing-hits" data-hits-for="${idx}">${extraFields}${this.renderPricingHits(entry)}</div>`
             : '';
         return `
             <div class="cost-pricing-row${isDefault ? ' cost-pricing-row--default' : ''}" data-idx="${idx}">
                 <div class="cost-pricing-row__id-cell">
-                    ${idCell}${fallbackInput}
+                    ${idCell}
                 </div>
                 <div class="cost-pricing-row__prices">
-                    ${this.renderPriceField(idx, 0, 'Input', entry.price[0])}
-                    ${this.renderPriceField(idx, 1, 'Output', entry.price[1])}
-                    ${this.renderPriceField(idx, 2, 'Cache Write', entry.price[2])}
-                    ${this.renderPriceField(idx, 3, 'Cache Read', entry.price[3])}
+                    ${this.renderPriceField(idx, 0, 'In', entry.price[0])}
+                    ${this.renderPriceField(idx, 1, 'Out', entry.price[1])}
+                    ${this.renderPriceField(idx, 2, 'Cache W', entry.price[2])}
+                    ${this.renderPriceField(idx, 3, 'Cache R', entry.price[3])}
                 </div>
                 <div class="cost-pricing-row__actions">
                     ${deleteBtn}
@@ -596,6 +586,14 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
         `;
     }
     private bindPricingEvents(): void {
+        const search = this.container.querySelector<HTMLInputElement>('#cost-pricing-search');
+        if (search) {
+            this.addEventListener(search, 'input', () => {
+                this.syncInputsToPricingData();
+                this.pricingQuery = search.value;
+                this.renderPricingRows();
+            });
+        }
         const addBtn = this.container.querySelector('#btn-add-pricing');
         if (addBtn) {
             this.addEventListener(addBtn as HTMLElement, 'click', () => this.addPricingEntry());
@@ -622,10 +620,11 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
                 const idInput = row.querySelector<HTMLInputElement>('[data-field="id"]');
                 if (idInput)
                     entry.id = idInput.value.trim();
-                const fallback = row.querySelector<HTMLInputElement>('[data-field="fallbackFor"]');
+                const hits = this.container.querySelector<HTMLElement>(`.cost-pricing-hits[data-hits-for="${idx}"]`);
+                const fallback = hits?.querySelector<HTMLInputElement>('[data-field="fallbackFor"]');
                 if (fallback)
                     entry.fallbackFor = [...new Set(fallback.value.split(',').map(s => s.trim()).filter(Boolean))];
-                const namesInput = row.querySelector<HTMLInputElement>('[data-field="names"]');
+                const namesInput = hits?.querySelector<HTMLInputElement>('[data-field="names"]');
                 if (namesInput) {
                     entry.names = namesInput.value.split(',').map(s => s.trim()).filter(Boolean);
                 }
