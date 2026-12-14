@@ -171,8 +171,30 @@ export class ModelDefaultsEditor extends BaseSettingsEditor<IConnectionService> 
         row.append(output);
         if (operation && operation !== 'chat') return this.mediaTest(row, output, connection, operation);
         button.disabled = true;
-        try { await probeConnection(this.settingsRuntime, this.service, connection, output, !operation); }
+        try {
+            if (!operation && this.ocr) await this.testOcr(connection.id, output);
+            else await probeConnection(this.settingsRuntime, this.service, connection, output);
+        }
         finally { button.disabled = false; }
+    }
+    private async testOcr(id: string, output: HTMLElement) {
+        const t = this.settingsRuntime.presentation.t;
+        output.textContent = t('provider.protocol.testing');
+        try {
+            const canvas = document.createElement('canvas');
+            canvas.width = 480; canvas.height = 120;
+            const ctx = canvas.getContext('2d')!;
+            ctx.fillStyle = 'white'; ctx.fillRect(0,0,480,120);
+            ctx.fillStyle = 'black'; ctx.font = 'bold 48px sans-serif'; ctx.fillText('TEST 58372',40,80);
+            const image = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve));
+            if (!image || (await this.ocr!.readSettings()).value.connectionId !== id || !output.isConnected)
+                throw new Error('OCR_SELECTION_CHANGED');
+            const text = await this.ocr!.recognize(image);
+            output.textContent = t(text.includes('58372') ? 'provider.protocol.verified' : 'provider.protocol.failed');
+        } catch (error) {
+            const code = error instanceof Error && error.message.match(/\bOCR_[A-Z_0-9]+\b/)?.[0];
+            output.textContent = [t('provider.protocol.failed'), code].filter(Boolean).join(' · ');
+        }
     }
     private mediaTest(row: HTMLElement, output: HTMLElement, connection: ConnectionMeta, operation: ModelOperation) {
         const runtime = this.settingsRuntime, provider = this.provider(connection);

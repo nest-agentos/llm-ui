@@ -4,11 +4,9 @@ import { randomUUID } from '../identity';
 import { providerTestResult } from './provider-test-result';
 
 export async function probeConnection(runtime: SettingsRuntime, service: IConnectionService,
-    connection: ConnectionMeta, output: HTMLElement, vision = false) {
+    connection: ConnectionMeta, output: HTMLElement) {
     const provider = service.getProviders().find(p => p.id === connection.providerId);
-    const model = vision ? (['fast','standard','optimal'] as const)
-        .map(tier => provider?.models.find(item => item.id === connection.tiers?.[tier] && item.supportsVision))
-        .find(Boolean) : runtime.rules.modelForOperation(connection, provider, 'chat');
+    const model = runtime.rules.modelForOperation(connection, provider, 'chat');
     if (!model || !provider) {
         output.textContent = runtime.presentation.t('provider.test.noTextModel');
         return;
