@@ -237,3 +237,7 @@ Queued native input may carry `recovery.required` and a host-provided `ChatMessa
 ## 队列观察与手动处理
 
 `InstructionQueueView` 接受宿主提供的 `items[].observation`（`lastProgressAt`、错误 `code`、`stopping`）。`attentionAfterMs` 由宿主设置提醒门槛；错误立即提示，超时仅改变显示，本地定时器不读取后端或自动重发。`executionControl` 打开 `check` / `stop` 命令，停止需在同一队列版本二次确认；执行身份核对与实际清理由宿主负责。`sessionHref` 和相关 labels 提供会话入口及文案。相同 revision 的新观察可以刷新提示，同时保留正文编辑的原 CAS 条件。销毁组件释放提醒定时器。
+
+### 连接测试
+
+提供商的连接面板复用连接编辑器和宿主删除确认。模型默认值页按用途测试当前连接。聊天和 OCR 只验证模型连通性，图片和语音在用户确认输入后调用媒体服务。切换默认值不会触发测试。

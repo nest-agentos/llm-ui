@@ -76,3 +76,7 @@
     .provider-settings-page > .settings-page__header .settings-page__actions { width: auto; max-width: 55%; justify-content: flex-end; }
     .provider-settings-page .settings-page__title { font-size: 21px; }
 }
+[data-provider-connections] > .settings-btn { margin-block-end: 12px; }
+.provider-settings__connection-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.provider-settings__connection output { overflow-wrap: anywhere; }
+.provider-settings__connection output:empty { display: none; }

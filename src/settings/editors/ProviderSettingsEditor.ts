@@ -1,3 +1,6 @@
+import { probeConnection } from './connection-probe';
+import { ConnectionSettingsEditor } from './ConnectionSettingsEditor';
+import type { ConnectionMeta } from '../contracts/domain';
 import type { EditorOptions } from '../contracts/editor';
 import type { SettingsRuntime } from '../runtime';
 import { bindConstructor } from '../binding';
@@ -942,28 +945,67 @@ export class ProviderSettingsEditor extends BaseSettingsEditor<IConnectionServic
         const provider = dependencies(runtime).readProviderForm(form, this.editingProvider!);
         return { ...provider, apiKey: this.clearStoredKey ? '' : provider.apiKey, media: dependencies(runtime).readMediaEndpoints(form, provider), models: structuredClone(this.collectModels(form)) };
     }
+    private connectionRevision = 0;
     private async loadConnections(form: HTMLFormElement): Promise<void> {
-        const runtime = this.settingsRuntime;
+        const {t} = this.settingsRuntime.presentation;
+        const revision = ++this.connectionRevision;
         const root = form.querySelector<HTMLElement>('[data-provider-connections]')!;
-        const connections = (await this.service.getConnections?.() ?? []).filter(item => item.providerId === this.editingProvider?.id);
-        if (!form.isConnected)
-            return;
-        if (!connections.length) {
-            root.textContent = dependencies(runtime).t('provider.settings.connectionsEmpty');
-            return;
+        const id = this.editingProvider!.id;
+        const connections = (await this.service.getConnections?.() ?? []).filter(item => item.providerId === id);
+        if (!form.isConnected || revision !== this.connectionRevision) return;
+        const refresh = () => {
+            if (form.isConnected) void this.loadConnections(form).catch(() => this.settingsRuntime.widgets.Toast.error(t('provider.protocol.failed')));
+        };
+        root.replaceChildren();
+        if (this.service.getProviders().some(p => p.id === id)) {
+            root.append(this.connectionAction('personalModels.add', () => {
+                ConnectionSettingsEditor.openForProvider(this.settingsRuntime, this.service, id, refresh);
+            }));
         }
-        for (const connection of connections) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'provider-settings__connection';
-            const title = document.createElement('strong');
-            title.textContent = connection.name;
-            const detail = document.createElement('small');
-            detail.textContent = Object.entries(connection.tiers ?? {}).map(([tier, model]) => `${tier}: ${model}`).join(' · ');
-            button.append(title, detail);
-            button.onclick = () => { void this.options.navigation?.open('/connections/' + encodeURIComponent(connection.id)); };
-            root.append(button);
+        if (!connections.length) root.append(document.createElement('p'), t('provider.settings.connectionsEmpty'));
+        for (const connection of connections) root.append(this.connectionRow(connection, refresh));
+    }
+    private connectionAction(key: string, run: () => void | Promise<void>) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'settings-btn settings-btn--sm';
+        button.textContent = this.settingsRuntime.presentation.t(key);
+        button.dataset.connectionAction = key;
+        button.onclick = async () => {
+            button.disabled = true;
+            try { await run(); }
+            catch { this.settingsRuntime.widgets.Toast.error(this.settingsRuntime.presentation.t('provider.protocol.failed')); }
+            finally { button.disabled = false; }
+        };
+        return button;
+    }
+    private connectionRow(connection: ConnectionMeta, refresh: () => void) {
+        const row = document.createElement('div'), actions = document.createElement('div');
+        row.className = 'provider-settings__connection';
+        actions.className = 'provider-settings__connection-actions';
+        const title = document.createElement('strong'), detail = document.createElement('small');
+        title.textContent = connection.name;
+        detail.textContent = Object.entries(connection.tiers ?? {}).map(([tier, model]) => tier + ': ' + model).join(' · ') || connection.model;
+        const result = document.createElement('output');
+        if (this.options.navigation) title.onclick = () => this.options.navigation?.open('/connections/' + encodeURIComponent(connection.id));
+        actions.append(this.connectionAction('action.edit', async () => {
+            const saved = await this.service.getFullConnection(connection.id);
+            if (!row.isConnected) return;
+            if (!saved || saved.providerId !== connection.providerId) throw new Error('CONNECTION_CHANGED');
+            ConnectionSettingsEditor.openForProvider(this.settingsRuntime, this.service, connection.providerId, refresh, saved);
+        }));
+        actions.append(this.connectionAction('provider.protocol.testConnection', () => probeConnection(this.settingsRuntime, this.service, connection, result)));
+        const remove = this.options.hostContext?.requestDelete;
+        if (remove) {
+            const button = this.connectionAction('action.delete', async () => {
+                await remove([{kind:'entity', entityType:'connection', id:connection.id}]);
+                refresh();
+            });
+            button.classList.add('settings-btn--danger');
+            actions.append(button);
         }
+        row.append(title, detail, actions, result);
+        return row;
     }
     private renderModelProtocolOptions(selected?: ApiProtocol): string {
         const runtime = this.settingsRuntime;

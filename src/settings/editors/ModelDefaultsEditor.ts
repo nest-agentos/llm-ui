@@ -1,3 +1,5 @@
+import { probeConnection } from './connection-probe';
+import { mountMediaProbe } from './provider-media-probe';
 import type { SettingsRuntime } from '../runtime';
 import { bindConstructor } from '../binding';
 import { bind as bind0 } from '../components/OcrSettingsForm';
@@ -50,6 +52,7 @@ export class ModelDefaultsEditor extends BaseSettingsEditor<IConnectionService> 
             if (fingerprint === this.fingerprint)
                 return;
             this.fingerprint = fingerprint;
+            this.clearTests();
             this.clearListeners();
             this.container.innerHTML = `<section class="model-defaults"><h2>${dependencies(runtime).t('modelDefaults.title')}</h2>
                 <p class="model-defaults__description">${this.description()}</p>${dependencies(runtime).MODEL_OPERATIONS.map(operation => this.row(operation, edits.get(operation) ?? defaults[operation])).join('')}
@@ -85,7 +88,7 @@ export class ModelDefaultsEditor extends BaseSettingsEditor<IConnectionService> 
         this.ocrForm.syncSelection();
     }
     private ocrConnectionLink(id: string | undefined, host: HTMLElement): void {
-        this.ocrContainer.querySelector('[data-model-config]')?.remove();
+        this.ocrContainer.querySelectorAll('[data-model-config],[data-test-model],[data-test-output]').forEach(node => node.remove());
         if (id && this.connections.some(connection => connection.id === id))
             host.insertAdjacentHTML('beforeend', this.connectionLink(id));
     }
@@ -141,9 +144,52 @@ export class ModelDefaultsEditor extends BaseSettingsEditor<IConnectionService> 
         const runtime = this.settingsRuntime;
         const path = '/connections/' + encodeURIComponent(id), name = this.connections.find(connection => connection.id === id)?.name ?? id;
         const label = dependencies(runtime).escapeAttr(dependencies(runtime).t('modelDefaults.openConnection', { name }));
-        return `<a class="model-defaults__configure" href="${dependencies(runtime).escapeAttr(this.options.navigation?.href(path) ?? '#')}" data-model-config="${dependencies(runtime).escapeAttr(path)}" title="${label}" aria-label="${label}"><span aria-hidden="true">${dependencies(runtime).ACTION_ICONS.settings}</span></a>`;
+        const test = dependencies(runtime).escapeAttr(dependencies(runtime).t('provider.protocol.testConnection'));
+        return `<button type="button" class="model-defaults__configure" data-test-model title="${test}" aria-label="${test}">${dependencies(runtime).ACTION_ICONS.test}</button><a class="model-defaults__configure"  href="${dependencies(runtime).escapeAttr(this.options.navigation?.href(path) ?? '#')}" data-model-config="${dependencies(runtime).escapeAttr(path)}" title="${label}" aria-label="${label}"><span aria-hidden="true">${dependencies(runtime).ACTION_ICONS.settings}</span></a>`;
     }
     private provider(connection: ConnectionMeta): LLMProvider | undefined { return this.providers.find(item => item.id === connection.providerId); }
+    private readonly mediaTests = new Map<HTMLElement, () => void>();
+    private clearTests() {
+        this.mediaTests.forEach(dispose => dispose());
+        this.mediaTests.clear();
+    }
+    private async testSelection(button: HTMLButtonElement) {
+        const row = button.closest<HTMLElement>('.model-defaults__row')!;
+        const select = row.querySelector<HTMLSelectElement>('[data-default-operation],[name=ocr-connection]')!;
+        const connection = this.connections.find(item => item.id === select.value);
+        if (!connection || select.disabled) return;
+        const operation = select.dataset.defaultOperation as ModelOperation | undefined;
+        const previous = row.querySelector<HTMLElement>('[data-test-output]');
+        this.mediaTests.get(row)?.();
+        this.mediaTests.delete(row);
+        previous?.remove();
+        if (previous && operation && operation !== 'chat') return;
+        const output = document.createElement('div');
+        output.dataset.testOutput = '';
+        output.className = 'model-defaults__model';
+        output.setAttribute('role', 'status');
+        row.append(output);
+        if (operation && operation !== 'chat') return this.mediaTest(row, output, connection, operation);
+        button.disabled = true;
+        try { await probeConnection(this.settingsRuntime, this.service, connection, output, !operation); }
+        finally { button.disabled = false; }
+    }
+    private mediaTest(row: HTMLElement, output: HTMLElement, connection: ConnectionMeta, operation: ModelOperation) {
+        const runtime = this.settingsRuntime, provider = this.provider(connection);
+        const model = runtime.rules.modelForOperation(connection, provider, operation);
+        if (!provider || !model) {
+            output.textContent = runtime.presentation.t('modelDefaults.incompatible');
+            return;
+        }
+        const form = document.createElement('form');
+        form.onsubmit = event => event.preventDefault();
+        form.innerHTML = '<div data-provider-panel="overview"></div>';
+        output.append(form);
+        const draft = {...provider, models:[{...model, operations:{[operation]:model.operations?.[operation as keyof typeof model.operations]}}]};
+        this.mediaTests.set(row, mountMediaProbe(runtime, form, () => draft,
+            ({provider, model, request, operation}) => this.service.testConnection({provider, model, request, operation}),
+            {}, this.service.getProviderReferences?.()[provider.id]));
+    }
     private bind(): void {
         this.addEventListener(this.container, 'change', event => {
             const select = event.target as HTMLSelectElement, operation = select.dataset.defaultOperation as ModelOperation | undefined;
@@ -151,6 +197,8 @@ export class ModelDefaultsEditor extends BaseSettingsEditor<IConnectionService> 
                 this.save(operation, select.value || null);
         });
         this.addEventListener(this.container, 'click', event => {
+            const button = (event.target as Element).closest<HTMLButtonElement>('[data-test-model]');
+            if (button) { void this.testSelection(button); return; }
             const click = event as MouseEvent, link = (event.target as HTMLElement | null)?.closest<HTMLAnchorElement>('[data-model-config]');
             const host = this.options.navigation;
             if (!link || !host?.open || click.button || click.ctrlKey || click.metaKey || click.shiftKey || click.altKey)
@@ -253,7 +301,7 @@ export class ModelDefaultsEditor extends BaseSettingsEditor<IConnectionService> 
             const connection = this.connections.find(item => item.id === value);
             root.innerHTML = this.modelInfo(operation, connection);
             const selection = this.container.querySelector(`[data-default-selection="${operation}"]`)!;
-            selection.querySelector('[data-model-config]')?.remove();
+            selection.querySelectorAll('[data-model-config],[data-test-model]').forEach(node => node.remove());
             if (connection)
                 selection.insertAdjacentHTML('beforeend', this.connectionLink(connection.id));
         }
@@ -278,6 +326,7 @@ export class ModelDefaultsEditor extends BaseSettingsEditor<IConnectionService> 
         select?.scrollIntoView?.({ block: 'nearest' });
     }
     async destroy(): Promise<void> {
+        this.clearTests();
         await this.flushPendingSave();
         this.closed = true;
         ++this.generation;

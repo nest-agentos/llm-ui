@@ -498,7 +498,15 @@ export class ConnectionSettingsEditor extends BaseSettingsEditor<IConnectionServ
         await this.render();
     }
     // ── Edit modal ─────────────────────────────────────────────────────────────
-    private showEditModal(connection: LLMConnection | null) {
+    static openForProvider(runtime: SettingsRuntime, service: IConnectionService, providerId: string, refresh: () => void, connection: LLMConnection | null = null) {
+        const editor = new ConnectionSettingsEditor(runtime, document.createElement('div'), service, {});
+        editor.providers = Object.fromEntries(service.getProviders().map(provider => [provider.id, provider]));
+        if (!editor.providers[providerId]) throw new Error('PROVIDER_NOT_FOUND');
+        editor.pricing = service.getPricingConfig?.();
+        editor._selectedProviderId = providerId;
+        editor.showEditModal(connection, refresh);
+    }
+    private showEditModal(connection: LLMConnection | null, refresh?: () => void) {
         const runtime = this.settingsRuntime;
         this.clearModelPickers();
         this.editingContainer = undefined;
@@ -560,7 +568,7 @@ export class ConnectionSettingsEditor extends BaseSettingsEditor<IConnectionServ
             statusBelowHeader: true,
             confirmText: '',
             onAutoSave: save => this.trackAutoSave(save),
-            onClose: () => { void this.render(); },
+            onClose: () => { if (refresh) void this.destroy(); else void this.render(); },
             onConfirm: async () => {
                 const form = this.formContainer.querySelector('form') as HTMLFormElement;
                 if (!form.checkValidity())
@@ -609,6 +617,7 @@ export class ConnectionSettingsEditor extends BaseSettingsEditor<IConnectionServ
                 };
                 await this.service.saveConnection(newConn);
                 savedConnection = structuredClone(newConn);
+                refresh?.();
                 const heading = this.formContainer.querySelector('.settings-page__title');
                 if (this.formOnly && heading && !heading.querySelector('input'))
                     heading.textContent = newConn.name;
