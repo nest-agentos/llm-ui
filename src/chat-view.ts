@@ -105,7 +105,7 @@ export class ChatController implements ChatView {
         this.writer = new DraftWriter(options.saveDraft, error => this.report(error));
         this.flow = new FlowFeature(this.t('flow'), options.flow, error => this.report(error));
         this.search = new ConversationSearch(this.root, this.history, this.t, id => {this.scroll.pauseAutoScroll(); this.rows.get(id)?.view.reveal();});
-        this.ocr = new ChatOcr(this, options);
+        this.ocr = new ChatOcr(this, options, (parts, signal) => this.composer.insertLayout(parts, signal));
         this.composer = new Composer(this.composerOptions(options), this.t, draft => {
             if (draft) {
                 this.writer.changed(draft);
@@ -237,7 +237,7 @@ export class ChatController implements ChatView {
         for (const card of this.cards.values()) card.destroy(); this.cards.clear();
         this.retireBinding([() => old?.destroy(), () => header?.destroy(), () => toolbar?.destroy(), () => composer?.destroy(), () => startSlot?.destroy(),
             ...rows.map(row => () => row.view.destroy()), () => disclosure.destroy(), () => previousLifetime.release()], operationId, started);
-        this.ocr.destroy(); this.ocr = new ChatOcr(this, options); this.ocr.setActive(this.active);
+        this.ocr.destroy(); this.ocr = new ChatOcr(this, options, (parts, signal) => this.composer.insertLayout(parts, signal)); this.ocr.setActive(this.active);
         this.composer.replaceBinding(this.composerOptions(options), draft); this.writer.changed(this.composer.getDraft()); observation.activate();
         this.restoreAcceptedDrafts(); this.composer.initializePlugins();
         this.headerSlot = options.mountHeader?.(this.header, this.headerContext());

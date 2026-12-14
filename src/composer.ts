@@ -266,6 +266,24 @@ export class Composer {
         }
         this.changed(this.draft);
     }
+    async insertLayout(parts: (string | File)[], signal: AbortSignal): Promise<void> {
+        const original = this.draft, attachments = [...original.attachments], fragments: string[] = [];
+        const start = this.textarea.selectionStart, end = this.textarea.selectionEnd;
+        for (const part of parts) {
+            signal.throwIfAborted();
+            if (typeof part === 'string') {fragments.push(part); continue;}
+            const ref = await this.prepareUpload(part, signal);
+            if (!ref.id) throw new Error('OCR_ATTACHMENT_MISSING');
+            attachments.push({id:randomUUID(), file:ref});
+            fragments.push('[' + ref.name + ']');
+        }
+        signal.throwIfAborted();
+        if (this.closed || !this.active || this.draft !== original) throw new Error(this.t('ocrAttachmentChanged'));
+        const insert = fragments.join('\n\n');
+        const text = original.text.slice(0,start) + insert + original.text.slice(end);
+        this.publish({...original, text, textRevision:original.textRevision + 1, attachments});
+        this.renderAttachments(); this.textarea.setSelectionRange(start + insert.length, start + insert.length);
+    }
     async addFiles(files: readonly File[]): Promise<void> {
         if (this.closed || !this.options.upload || !files.length) return;
         const uploads = files.map(file => this.upload(randomUUID(), file));

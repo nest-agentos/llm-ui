@@ -9,6 +9,7 @@ export interface OcrDiagnostic {
     result: 'success' | 'failure' | 'cancelled'; code?: string; durationMs: number;
 }
 export interface OcrPort {
+    reviewLayout?(file: File, signal: AbortSignal): Promise<(string | File)[] | null>;
     recognize(image: Blob, signal: AbortSignal): Promise<string>;
     read?(attachment: AttachmentRef, signal: AbortSignal): Promise<Blob>;
     prepare?(image: Blob, signal: AbortSignal): Promise<Blob>;
@@ -21,13 +22,39 @@ export class ChatOcr {
     private active = true;
     private closed = false;
     private readonly t;
-    constructor(private readonly view: ChatView, private readonly options: ChatOptions) {this.t = translator(options.locale, options.translate);}
+    constructor(private readonly view: ChatView, private readonly options: ChatOptions,
+        private readonly insert: (parts: (string | File)[], signal: AbortSignal) => Promise<void>) {this.t = translator(options.locale, options.translate);}
     actions(item: DraftAttachment): MessageAction[] {
-        return this.options.ocr && item.file.mimeType?.startsWith('image/')
-            ? [{id: 'ocr', label: this.t('ocr'), run: () => this.recognize(item)}] : [];
+        if (!this.options.ocr || !item.file.mimeType?.startsWith('image/')) return [];
+        const actions: MessageAction[] = [{id: 'ocr', label: this.t('ocr'), run: () => this.recognize(item)}];
+        if (this.options.upload && this.options.ocr.reviewLayout && item.file.mimeType !== 'image/svg+xml')
+            actions.unshift({id:'ocr-layout', label:this.t('ocrLayout'), run: () => this.layout(item)});
+        return actions;
+    }
+    private layoutActive = false;
+    private async layout(item: DraftAttachment): Promise<void> {
+        this.cancel();
+        const operation = this.operation = new AbortController(), {signal} = operation;
+        const operationId = randomUUID(), started = Date.now();
+        let stage: OcrDiagnostic['stage'] = 'asset-read';
+        this.layoutActive = true;
+        try {
+            this.current(item);
+            const image = await this.read(item, signal); signal.throwIfAborted(); this.current(item);
+            stage = 'recognize';
+            const file = new File([image], item.file.name, {type: item.file.mimeType || image.type});
+            const parts = await this.options.ocr!.reviewLayout!(file, signal);
+            if (!parts?.length) return;
+            signal.throwIfAborted(); this.current(item); stage = 'apply';
+            await this.insert(parts, signal);
+            this.report({operationId, stage, result:'success', durationMs:Date.now()-started});
+        } catch (error) {
+            this.report({operationId, stage, code:safeCode(error), result:signal.aborted ? 'cancelled' : 'failure', durationMs:Date.now()-started});
+            if (!signal.aborted) this.error(error);
+        } finally {if (operation === this.operation) this.layoutActive = false;}
     }
     assertRecoverable(): void {
-        if (this.panel?.visible) throw Object.assign(new Error(this.t('ocrFinishReview')), {code: 'RECOVERY_BUSY'});
+        if (this.layoutActive || this.panel?.visible) throw Object.assign(new Error(this.t('ocrFinishReview')), {code: 'RECOVERY_BUSY'});
     }
     private current(item: DraftAttachment): void {
         if (this.closed || !this.active || !this.view.getDraft().attachments.some(current => current.id === item.id
@@ -42,7 +69,7 @@ export class ChatOcr {
         return new Blob([bytes], {type: item.file.mimeType});
     }
     private async recognize(item: DraftAttachment): Promise<void> {
-        this.current(item); this.operation?.abort(); const operation = this.operation = new AbortController();
+        this.current(item); this.cancel(); const operation = this.operation = new AbortController();
         const panel = this.panel ??= new OcrReviewPanel(this.view.inputContext().container, this.options);
         const operationId = randomUUID(), started = Date.now(); let stage: OcrDiagnostic['stage'] = 'asset-read';
         panel.showProcessing(item.file.name, () => this.cancel());
@@ -78,7 +105,7 @@ export class ChatOcr {
         try {this.options.ocr?.onDiagnostic?.({...event, operation: 'chat.ocr'});} catch { /* Diagnostics cannot change review state. */ }
     }
     private error(error: unknown): void {try {this.options.onError?.(error);} catch { /* Host errors cannot consume input. */ }}
-    private cancel(): void {this.operation?.abort(); this.panel?.hide();}
+    private cancel(): void {this.layoutActive = false; this.operation?.abort(); this.panel?.hide();}
     setActive(active: boolean): void {this.active = active; if (!active) this.cancel();}
     destroy(): void {if (this.closed) return; this.closed = true; this.cancel(); this.panel?.destroy();}
 }

@@ -1399,3 +1399,16 @@ it('revokes per-message actions at the same revision without updating the body',
     host.publish({messages: [prompt]}); expect(action()).toBeNull();
     expect(host.host.querySelector('.llm-chat__body')).toBe(body);
 });
+
+it('inserts reviewed OCR attachments and text together, retaining the source attachment', async () => {
+    const image = {id:'input',file:{id:'asset',name:'input.png',mimeType:'image/png'}};
+    const initialDraft = {revision:1,textRevision:1,text:'',attachments:[image]};
+    const upload = vi.fn(async (file:File) => ({id:'new',name:file.name,mimeType:file.type}));
+    const host = fixture({initialDraft, upload, ocr:{recognize:vi.fn(),read:async()=>new Blob(['photo']),
+        reviewLayout:async()=>['Text',new File(['crop'],'crop.png',{type:'image/png'}),'Caption']}});
+    const view = await host.open();
+    host.host.querySelector<HTMLButtonElement>('[data-chat-action="ocr-layout"]')!.click();
+    await vi.waitFor(()=>expect(view.getDraft().text).toBe('Text\n\n[crop.png]\n\nCaption'));
+    expect(view.getDraft().attachments.map(a=>a.file.id)).toEqual(['asset','new']);
+    expect(upload).toHaveBeenCalledOnce();
+});
