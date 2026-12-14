@@ -33,7 +33,7 @@ export class CostEditor extends BaseSettingsEditor<IAgentManagementService> {
         this.pricingInitialized = false;
         this.clearListeners();
         this.container.innerHTML = `
-            <div class="settings-page cost-page">
+            <div class="settings-page">
                 <div class="settings-page__header cost-header">
                     <div class="cost-header__meta">
                         <h2 class="settings-page__title">${dependencies(runtime).t('settings.cost.title')}</h2>
