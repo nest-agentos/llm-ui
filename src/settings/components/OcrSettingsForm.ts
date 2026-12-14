@@ -4,21 +4,23 @@ import { randomUUID as randomUUID } from '../identity';
 import type { OcrControls, OcrSettingsState } from '../contracts/domain';
 /** Shared fields for the host dialog and the inline chat settings. */
 export function renderOcrSettings(runtime: SettingsRuntime, state: OcrSettingsState, id: string, compact = false): string {
-    const options = (items: OcrSettingsState['connections'], selected?: string) => items.map(item => `<option value="${dependencies(runtime).escapeHTML(item.id)}"${item.id === (selected ?? '') ? ' selected' : ''}${item.disabled ? ' disabled' : ''}>${dependencies(runtime).escapeHTML(item.label)}</option>`).join('');
+    const options = (items: OcrSettingsState['connections'], selected?: string) => items.map(item => `<option value="${dependencies(runtime).escapeHTML(item.id)}"${item.id === (selected ?? '') ? ' selected' : ''}${item.disabled ? ' disabled' : ''}${item.native ? ' data-native-ocr' : ''}>${dependencies(runtime).escapeHTML(item.label)}</option>`).join('');
+    const native = state.connections.some(item => item.id === state.value.connectionId && item.native);
+    const hint = `<p class="settings-form__help" data-native-help${native ? '' : ' hidden'}>${dependencies(runtime).t('ocr.nativeHelp')}</p>`;
     if (compact)
         return `<label for="${id}-connection">${dependencies(runtime).t('ocr.section')}</label>
         <div class="ocr-settings__selection"><select class="settings-form__select" id="${id}-connection" name="ocr-connection">
             ${options(state.connections.filter(item => item.supported !== false || item.id === state.value.connectionId), state.value.connectionId)}</select>
-        <button type="button" class="settings-btn settings-btn--secondary ocr-settings__prompt" data-ocr-open="prompt"
+        <button type="button" class="settings-btn settings-btn--secondary ocr-settings__prompt" data-ocr-open="prompt"${native ? ' hidden' : ''}
             title="${dependencies(runtime).t('ocr.editPrompt')}" aria-label="${dependencies(runtime).t('ocr.editPrompt')}" aria-haspopup="dialog">${dependencies(runtime).TOOLBOX_ICONS.prompts}</button></div>
-        <p class="settings-form__help" data-ocr-status role="status" aria-live="polite"></p>`;
+        ${hint}<p class="settings-form__help" data-ocr-status role="status" aria-live="polite"></p>`;
     return `<div class="settings-form">
         <p class="settings-form__help">${dependencies(runtime).t('ocr.help')}</p>
         <div class="settings-form__group"><label class="settings-form__label" for="${id}-connection">${dependencies(runtime).t('ocr.connection')}</label>
             <select class="settings-form__select" id="${id}-connection" name="ocr-connection">${options(state.connections, state.value.connectionId)}</select>
             <button type="button" class="settings-btn settings-btn--secondary" data-ocr-open="models">${dependencies(runtime).t('ocr.manageModels')}</button></div>
-        <button type="button" class="settings-btn settings-btn--secondary" data-ocr-open="prompt">${dependencies(runtime).t('ocr.editPrompt')}</button>
-        <p class="settings-form__help" data-ocr-status role="status" aria-live="polite"></p>
+        <button type="button" class="settings-btn settings-btn--secondary" data-ocr-open="prompt"${native ? ' hidden' : ''}>${dependencies(runtime).t('ocr.editPrompt')}</button>
+        ${hint}<p class="settings-form__help" data-ocr-status role="status" aria-live="polite"></p>
     </div>`;
 }
 export function readOcrSettings(element: HTMLElement): OcrSettingsState['value'] {
@@ -79,6 +81,11 @@ export class OcrSettingsForm {
     /** Update adjacent host actions after a native value is restored without saving. */
     syncSelection(): void {
         const select = this.container.querySelector<HTMLSelectElement>('[name="ocr-connection"]');
+        const native = !!select?.selectedOptions[0]?.hasAttribute('data-native-ocr');
+        const prompt = this.container.querySelector<HTMLElement>('[data-ocr-open="prompt"]');
+        const hint = this.container.querySelector<HTMLElement>('[data-native-help]');
+        if (prompt) prompt.hidden = native;
+        if (hint) hint.hidden = !native;
         if (select?.parentElement)
             this.selectionChanged?.(select.value || undefined, select.parentElement);
     }

@@ -29,3 +29,4 @@
 button.model-defaults__configure { background: transparent; cursor: pointer; }
 .model-defaults__configure svg { width: 18px; height: 18px; }
 .model-defaults__row [data-test-output] { display: block; overflow-wrap: anywhere; }
+[data-ocr-open="prompt"][hidden], [data-native-help][hidden] { display: none !important; }

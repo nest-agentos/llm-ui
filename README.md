@@ -241,3 +241,5 @@ Queued native input may carry `recovery.required` and a host-provided `ChatMessa
 ### 连接测试
 
 提供商的连接面板复用连接编辑器和宿主删除确认。模型默认值页按用途测试当前连接。聊天和 OCR 只验证模型连通性，图片和语音在用户确认输入后调用媒体服务。切换默认值不会触发测试。
+
+OCR 选择专用接口时，设置页会隐藏提示词按钮并说明该接口不使用提示词。视觉模型仍可编辑提示词。

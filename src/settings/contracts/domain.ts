@@ -16,6 +16,7 @@ export interface OcrSettingsState {
         label: string;
         disabled?: boolean;
         supported?: boolean;
+        native?: boolean;
     }>;
 }
 export type AgentType = 'agent' | 'composite' | 'tool' | 'workflow';
