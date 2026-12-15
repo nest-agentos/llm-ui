@@ -233,3 +233,19 @@ it('exposes paused and item state attributes for prominent warning and error sty
     expect(f.host.dataset.state).toBe('failed');
     expect(f.host.querySelector('li[data-instruction="a"]')?.getAttribute('data-state')).toBe('failed');
 });
+
+it('supports compact popover layout and dismisses on outside pointer only when not editing', () => {
+    const f = setup({layout: 'popover', initiallyCollapsed: true});
+    const outside = document.createElement('div'); document.body.append(outside);
+    expect(f.host.dataset.layout).toBe('popover');
+    expect(f.host.querySelector('.llm-instruction-queue__count')?.textContent).toBe('1');
+    expect(f.host.querySelector<HTMLElement>('.llm-instruction-queue__body')!.hidden).toBe(true);
+    f.click('toggle');
+    expect(f.host.querySelector<HTMLElement>('.llm-instruction-queue__body')!.hidden).toBe(false);
+    outside.dispatchEvent(new Event('pointerdown', {bubbles: true}));
+    expect(f.host.querySelector<HTMLElement>('.llm-instruction-queue__body')!.hidden).toBe(true);
+    f.click('toggle'); f.click('edit', 'a');
+    outside.dispatchEvent(new Event('pointerdown', {bubbles: true}));
+    expect(f.host.querySelector<HTMLElement>('.llm-instruction-queue__body')!.hidden).toBe(false);
+    outside.remove();
+});

@@ -1,6 +1,7 @@
 import {formatClockTime,formatDateTime} from '@nestos/ui-common';
 import type {JsonValue} from './contracts';
 import {parseArgumentJson} from './argument-json';
+import {observePopupDismiss} from './popup-dismiss';
 import {randomUUID} from './random';
 
 export type InstructionState = 'pending' | 'dispatching' | 'failed' | 'uncertain';
@@ -18,6 +19,7 @@ export type InstructionQueueEdit = InstructionQueueChange & {expectedRevision: n
 export interface InstructionQueueViewOptions {
     ownerId: string;
     locale?: string;
+    layout?: 'inline' | 'popover';
     initiallyCollapsed?: boolean;
     attentionAfterMs?: number;
     executionControl?: boolean;
@@ -53,9 +55,13 @@ export class InstructionQueueView {
     private expandedScroll = 0;
     private readonly bodyId = `instruction-queue-${randomUUID()}`;
     private readonly events = new AbortController();
+    private stopDismiss?: () => void;
     constructor(private readonly element: HTMLElement, private readonly options: InstructionQueueViewOptions) {
         this.collapsed = options.initiallyCollapsed ?? false;
-        element.className = 'llm-instruction-queue'; element.hidden = true;
+        element.className = 'llm-instruction-queue'; element.dataset.layout = options.layout ?? 'inline'; element.hidden = true;
+        if (options.layout === 'popover') {
+            this.stopDismiss = observePopupDismiss([element], () => {if (!this.collapsed && !this.editing) this.toggle();});
+        }
         element.addEventListener('click', event => this.click(event), { signal: this.events.signal });
         element.addEventListener('input', event => {
             if (this.editing && event.target instanceof HTMLTextAreaElement) {
@@ -116,8 +122,11 @@ export class InstructionQueueView {
         this.element.dataset.attention = String(this.attention(queue) || !!this.error || !!queue.recovery?.required || ['failed', 'uncertain'].includes(state));
         this.element.dataset.paused = String(queue.paused);
         this.element.dataset.state = state;
+        const heading = this.options.layout === 'popover'
+            ? `<span class="llm-instruction-queue__count">${queue.items.length}</span>`
+            : `<strong>${escapeHTML(this.options.labels.title)} · ${queue.items.length}</strong>`;
         return `<button type="button" class="llm-instruction-queue__toggle" data-action="toggle" aria-controls="${this.bodyId}">
-            ${this.options.toggleIcon ?? ''}<strong>${escapeHTML(this.options.labels.title)} · ${queue.items.length}</strong>
+            ${this.options.toggleIcon ?? ''}${heading}
             <span class="llm-instruction-queue__status" aria-live="polite">${escapeHTML(status)}</span></button>
             <div id="${this.bodyId}" class="llm-instruction-queue__body">${this.markup(queue)}</div>`;
     }
@@ -140,7 +149,8 @@ export class InstructionQueueView {
     }
     private markup(queue: InstructionQueueSnapshot): string {
         const replacementRequired = queue.items.some(item => this.needsReplacement(item));
-        return `<header>
+        const title = this.options.layout === 'popover' ? `<strong>${escapeHTML(this.options.labels.title)} · ${queue.items.length}</strong>` : '';
+        return `<header>${title}
             ${this.button(queue.paused ? 'resume' : 'pause', queue.paused ? this.options.labels.resume : this.options.labels.pause, queue.paused && replacementRequired)}
             ${this.button('merge', this.options.labels.merge, this.selected.size < 2)}</header>
             ${replacementRequired ? '' : `<p class="llm-instruction-queue__hint">${escapeHTML(queue.paused && queue.recoveries?.length && this.options.labels.recovered ? this.options.labels.recovered : queue.paused ? this.options.labels.paused : this.options.labels.hint)}</p>`}
@@ -302,5 +312,5 @@ export class InstructionQueueView {
         catch { /* Diagnostics must not change queue operations. */ }
     }
 
-    destroy(): void { this.closed = true; clearTimeout(this.attentionTimer); this.events.abort(); this.element.remove(); }
+    destroy(): void { this.closed = true; clearTimeout(this.attentionTimer); this.stopDismiss?.(); this.events.abort(); this.element.remove(); }
 }

@@ -16,11 +16,13 @@ function fixture() {
 }
 it('updates only elapsed text and stops after completion or destruction', () => {
     const f = fixture(); f.status.update(f.state, true);
-    expect(f.element.textContent).toBe('已连接 · 正在思考 · 最近活动 2 秒前');
+    expect(f.element.textContent).toBe('正在思考 · 最近活动 2 秒前');
+    expect(f.element.hidden).toBe(false);
     expect(f.element.dataset.executionActivity).toBe('true');
+    expect(f.element.dataset.statusTone).toBe('active');
     vi.advanceTimersByTime(3000); expect(f.element.textContent).toContain('5 秒前');
     f.status.update({...f.state, execution: 'idle'}, true);
-    expect(f.element.textContent).toBe('已连接'); expect(vi.getTimerCount()).toBe(0);
+    expect(f.element.textContent).toBe(''); expect(f.element.hidden).toBe(true); expect(vi.getTimerCount()).toBe(0);
     expect(f.element.dataset.executionActivity).toBe('false');
     f.status.update(f.state, true); f.status.destroy(); expect(vi.getTimerCount()).toBe(0);
 });
@@ -34,9 +36,11 @@ it('pauses hidden or inactive views and resumes using the original activity time
 });
 it('does not invent activity timestamps or replace errors with a running clock', () => {
     const f = fixture(); f.status.update({...f.state, executionActivity: {label: '执行中'}}, true);
-    expect(f.element.textContent).toBe('已连接 · 执行中'); expect(vi.getTimerCount()).toBe(0);
+    expect(f.element.textContent).toBe('执行中'); expect(vi.getTimerCount()).toBe(0);
     f.status.update({...f.state, error: {code: 'EIO', message: '更新失败'}}, true);
-    expect(f.element.textContent).toBe('更新失败'); expect(vi.getTimerCount()).toBe(0);
+    expect(f.element.textContent).toBe('更新失败'); expect(f.element.dataset.statusTone).toBe('error'); expect(vi.getTimerCount()).toBe(0);
+    f.status.update({...f.state, execution: 'idle', connection: 'offline'}, true);
+    expect(f.element.textContent).toBe('离线'); expect(f.element.hidden).toBe(false); expect(f.element.dataset.statusTone).toBe('error');
 });
 
 it('keeps a single running clock across streaming notifications', () => {
