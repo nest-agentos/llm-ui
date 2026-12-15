@@ -24,10 +24,10 @@ export class ExecutionStatus {
         if (state.error) parts.push(state.error.message);
         else if (state.loading) parts.push(this.t('loading'));
         else if (state.connection !== 'online') parts.push(this.t(state.connection));
-        if (running) parts.push(activity?.label ?? this.t('executionRunning'));
-        else if (waiting) parts.push(this.t('executionWaiting'));
         const at = activity?.updatedAt;
-        if (Number.isFinite(at) && at! > 0) parts.push(this.t('executionLastActivity', {seconds: Math.max(0, Math.floor((Date.now() - at!) / 1000))}));
+        const elapsed = Number.isFinite(at) && at! > 0 ? this.elapsed(Math.max(0, Math.floor((Date.now() - at!) / 1000))) : '';
+        if (running) parts.push([activity?.label ?? this.t('executionRunning'), elapsed].filter(Boolean).join(' '));
+        else if (waiting) parts.push(this.t('executionWaiting'));
         const text = parts.join(' · ');
         const tone = state.error || state.connection === 'offline' ? 'error'
             : state.connection === 'reconnecting' || waiting ? 'warning'
@@ -35,7 +35,10 @@ export class ExecutionStatus {
         if (tone) this.element.dataset.statusTone = tone; else delete this.element.dataset.statusTone;
         this.element.hidden = !text;
         if (this.element.textContent !== text) this.element.textContent = text;
-        this.schedule(Number.isFinite(at) && at! > 0);
+        this.schedule(Boolean(elapsed));
+    }
+    private elapsed(seconds: number): string {
+        return seconds < 60 ? this.t('executionLastActivity', {seconds}) : `${Math.floor(seconds / 60)}m${seconds % 60}s`;
     }
     private schedule(live: boolean): void {
         if (!live || !this.active || this.element.ownerDocument.hidden) {

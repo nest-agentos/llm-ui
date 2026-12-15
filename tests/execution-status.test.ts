@@ -16,11 +16,12 @@ function fixture() {
 }
 it('updates only elapsed text and stops after completion or destruction', () => {
     const f = fixture(); f.status.update(f.state, true);
-    expect(f.element.textContent).toBe('正在思考 · 最近活动 2 秒前');
+    expect(f.element.textContent).toBe('正在思考 2s');
     expect(f.element.hidden).toBe(false);
     expect(f.element.dataset.executionActivity).toBe('true');
     expect(f.element.dataset.statusTone).toBe('active');
-    vi.advanceTimersByTime(3000); expect(f.element.textContent).toContain('5 秒前');
+    vi.advanceTimersByTime(3000); expect(f.element.textContent).toBe('正在思考 5s');
+    vi.advanceTimersByTime(70_000); expect(f.element.textContent).toBe('正在思考 1m15s');
     f.status.update({...f.state, execution: 'idle'}, true);
     expect(f.element.textContent).toBe(''); expect(f.element.hidden).toBe(true); expect(vi.getTimerCount()).toBe(0);
     expect(f.element.dataset.executionActivity).toBe('false');
@@ -32,7 +33,7 @@ it('pauses hidden or inactive views and resumes using the original activity time
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(true); document.dispatchEvent(new Event('visibilitychange'));
     expect(vi.getTimerCount()).toBe(0); vi.advanceTimersByTime(5000);
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false); document.dispatchEvent(new Event('visibilitychange'));
-    expect(f.element.textContent).toContain('7 秒前'); expect(vi.getTimerCount()).toBe(1);
+    expect(f.element.textContent).toBe('正在思考 7s'); expect(vi.getTimerCount()).toBe(1);
 });
 it('does not invent activity timestamps or replace errors with a running clock', () => {
     const f = fixture(); f.status.update({...f.state, executionActivity: {label: '执行中'}}, true);
