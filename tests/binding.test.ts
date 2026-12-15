@@ -128,7 +128,7 @@ it('aborts old history reads and ignores their late scroll changes and errors', 
     const gate = deferred<void>(); let signal!: AbortSignal;
     const old = binding('chat', 'old', {actions: {loadEarlier: async options => {signal = options.signal; await gate.promise; throw new Error('OLD_PAGE_FAILURE');}}});
     old.publish({hasEarlier: true}); const f = await mount(old.options);
-    f.root.querySelector<HTMLButtonElement>('.llm-chat > button')!.click();
+    f.root.querySelector<HTMLButtonElement>('.llm-chat__earlier')!.click();
     await vi.waitFor(() => expect(signal).toBeDefined());
     const next = binding('chat', 'next'); await f.view.replaceBinding(next.options);
     expect(signal.aborted).toBe(true); (f.history as HTMLElement).scrollTop = 41; gate.resolve();

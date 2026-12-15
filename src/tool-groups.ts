@@ -82,6 +82,7 @@ export class ToolOutputGroups {
     }
     private place(parent: HTMLElement, children: readonly HTMLElement[]): void {
         let next = parent.firstElementChild;
+        while (next instanceof HTMLElement && next.dataset.historyAnchor === 'start') next = next.nextElementSibling;
         for (const child of children) {if (child !== next) parent.insertBefore(child, next); next = child.nextElementSibling;}
     }
     destroy(): void {

@@ -45,6 +45,9 @@ export class ChatController implements ChatView {
     private readonly heading = element('h2', 'llm-chat__title');
     private readonly status = element('span', 'llm-chat__status');
     private readonly toolbar = element('div', 'llm-chat__toolbar');
+    private readonly workspace = element('div', 'llm-chat__workspace');
+    private readonly main = element('div', 'llm-chat__main');
+    private readonly stage = element('div', 'llm-chat__stage');
     private readonly history = element('div', 'llm-chat__history');
     private readonly contentList = new ContentListView(this.history, {layout: 'host'});
     private readonly requests = element('div', 'llm-chat__interactions');
@@ -54,7 +57,11 @@ export class ChatController implements ChatView {
     private savedPrompts?: SavedPrompts;
     private readonly promptsButton: HTMLButtonElement;
     private readonly operationStatus = element('div', 'llm-chat__operations');
+    private readonly earlierBar = element('div', 'llm-chat__earlier-bar');
     private readonly earlier: HTMLButtonElement;
+    private readonly earlierErrorLabel = element('span', 'llm-chat__earlier-error');
+    private readonly scrollBottom: HTMLButtonElement;
+    private layoutWidthToggle!: HTMLButtonElement;
     private refresh!: HTMLButtonElement;
     private readonly cancel: HTMLButtonElement;
     private readonly composer: Composer;
@@ -116,6 +123,13 @@ export class ChatController implements ChatView {
             if (this.options === binding || (error as {viewId?: string})?.viewId === this.snapshot?.viewId) this.report(error);
         });});
         this.earlier = button(this.t('earlier'), () => { void this.loadEarlier(); });
+        this.earlier.className = 'llm-chat__earlier';
+        this.earlierBar.dataset.historyAnchor = 'start'; this.earlierBar.dataset.searchExclude = ''; this.earlierBar.hidden = true;
+        this.earlierBar.append(this.earlier, this.earlierErrorLabel);
+        this.scrollBottom = presentButton(button(this.t('scrollToBottom'), () => {
+            this.scrollBottom.hidden = true; this.scroll.forceScrollToBottom();
+        }), 'scrollBottom', options.presentButton);
+        this.scrollBottom.classList.add('llm-chat__scroll-bottom'); this.scrollBottom.hidden = true;
         this.cancel = button(this.t('cancel'), () => { void this.cancelExecution().catch(error => this.report(error)); });
         this.promptsButton = presentButton(element('button', 'llm-prompt-nav-trigger', this.t('prompts')), 'prompts', options.presentButton);
         this.promptsButton.type = 'button';
@@ -141,6 +155,7 @@ export class ChatController implements ChatView {
     }
     private mountNavigation(): PromptNavigator {
         return new PromptNavigator({root: this.root, history: this.history, trigger: this.promptsButton,
+            panelParent: this.workspace, isDocked: () => this.root.clientWidth >= 1280,
             locale: this.options.locale, translate: this.options.translate, presentButton: this.options.presentButton,
             earlier: () => {void this.loadEarlier();}, refresh: () => {void this.loadPromptHistory();},
             getRows: () => [...this.rows].map(([id, row]) => ({id, element: row.view.element})),
@@ -245,7 +260,7 @@ export class ChatController implements ChatView {
         this.startSlot = mountChatSlot(this.composer.start, options.mountComposerStart, {snapshot, view: this});
         this.composerSlot = mountChatSlot(this.composer.menu, options.mountComposerMenu, {snapshot, view: this});
         this.arrangeHeader(); this.activateBinding(lifetime, this.active);
-        this.configureSelection(); this.search.setActive(this.active); if (draft) this.scroll.forceScrollToBottom();
+        this.configureSelection(); this.search.setActive(this.active); if (draft) {this.scrollBottom.hidden = true; this.scroll.forceScrollToBottom();}
     }
     private retireBinding(steps: (() => void | Promise<void>)[], operationId: string, started: number): void {
         const task = disposeAll(steps);
@@ -265,7 +280,10 @@ export class ChatController implements ChatView {
         if (this.options.features?.flow && !this.options.flow) throw new Error('Flow options are required to enable the Flow feature');
         void this.flow.setEnabled(this.options.features?.flow ?? false);
         assertBinding(this.options);
-        this.scroll = new ScrollController(this.history);
+        this.scroll = new ScrollController(this.history, {
+            onUserScrolledUp: () => {this.scrollBottom.hidden = false;},
+            onUserScrolledDown: () => {this.scrollBottom.hidden = true;},
+        });
         this.disposers.push(bindChatScrollRouting(this.root, this.history, () => this.active && !this.closed, () => this.scroll.pauseAutoScroll()));
         this.disposers.push(() => this.scroll.destroy());
         this.observation = this.observe(this.options); this.observation.activate();
@@ -295,7 +313,9 @@ export class ChatController implements ChatView {
         more.addEventListener('click', event => event.preventDefault()); summary.append(more);
         this.headerMenu.dataset.chatMenu = ''; this.headerMenu.append(summary, this.headerMenuBody);
         this.disposers.push(observePopupDismiss([this.headerMenu], () => {this.headerMenu.open = false;}));
-        this.headerMenuBody.append(refresh, this.search.button, collapse, this.flow.button, this.iconButton('print', () => {void this.print().catch(error => this.report(error));}));
+        this.layoutWidthToggle = presentButton(button(this.t('wideLayout'), () => this.toggleLayoutWidth()), 'layoutWidth', this.options.presentButton);
+        this.layoutWidthToggle.setAttribute('aria-pressed', 'false');
+        this.headerMenuBody.append(refresh, this.search.button, collapse, this.layoutWidthToggle, this.flow.button, this.iconButton('print', () => {void this.print().catch(error => this.report(error));}));
         this.header.append(this.heading, this.status, this.headerExtra, this.headerPrimary, this.headerMenu);
         const media = globalThis.matchMedia?.('(max-width: 768px)');
         const arrange = this.arrangeHeader = () => {
@@ -308,8 +328,20 @@ export class ChatController implements ChatView {
             actions: [this.status, this.headerExtra, this.headerPrimary], menu: this.headerMenu, menuBody: this.headerMenuBody});
         this.composer.element.querySelector('.llm-chat__composer-actions')!.append(this.cancel);
         this.history.setAttribute('role', 'log');
-        this.root.append(this.header, this.toolbar, this.search.element, this.earlier, this.history, this.flow.pane, this.requests, this.operationStatus, this.composer.element);
+        this.history.append(this.earlierBar);
+        this.stage.append(this.search.element, this.history, this.scrollBottom);
+        this.main.append(this.stage, this.requests, this.operationStatus, this.composer.element);
+        this.workspace.append(this.main, this.flow.pane);
+        this.root.append(this.header, this.toolbar, this.workspace);
         this.container.append(this.root);
+    }
+    private toggleLayoutWidth(): void {
+        const wide = this.root.dataset.layoutWidth !== 'wide';
+        if (wide) this.root.dataset.layoutWidth = 'wide'; else delete this.root.dataset.layoutWidth;
+        const label = this.t(wide ? 'standardLayout' : 'wideLayout');
+        this.layoutWidthToggle.setAttribute('aria-pressed', String(wide));
+        this.layoutWidthToggle.title = label; this.layoutWidthToggle.setAttribute('aria-label', label);
+        if (!this.layoutWidthToggle.dataset.chatIcon) this.layoutWidthToggle.textContent = label;
     }
 
     private changed(): void {
@@ -384,8 +416,18 @@ export class ChatController implements ChatView {
         const cancelDisabled = records.some(record => record.kind === 'cancel'
             && record.input === this.snapshot.executionRef && unresolved(record));
         updateButton(this.cancel, cancelHidden, cancelDisabled);
-        updateButton(this.earlier, !this.snapshot.hasEarlier || !this.options.actions.loadEarlier, this.reading || this.replacing);
+        this.updateEarlierControl();
         if (this.refresh.hidden !== !this.options.source.refresh) this.refresh.hidden = !this.options.source.refresh;
+    }
+    private updateEarlierControl(): void {
+        const hidden = !this.snapshot.hasEarlier || !this.options.actions.loadEarlier;
+        updateButton(this.earlier, hidden, this.reading || this.replacing);
+        if (this.earlierBar.hidden !== hidden) this.earlierBar.hidden = hidden;
+        const label = this.t(this.reading ? 'promptLoading' : 'earlier');
+        if (this.earlier.textContent !== label) this.earlier.textContent = label;
+        this.earlier.setAttribute('aria-busy', String(this.reading));
+        const error = hidden ? '' : this.earlierError;
+        if (this.earlierErrorLabel.textContent !== error) this.earlierErrorLabel.textContent = error;
     }
     private canSubmit(records: readonly OperationRecord[]): boolean {
         if (this.snapshot.commands !== undefined && isCommandInput(this.composer.getDraft().text)) return this.can('command');
@@ -742,7 +784,10 @@ export class ChatController implements ChatView {
                 await Promise.all([...this.rows.values()].map(row => row.view.whenRendered()));
                 if (this.closed || this.options !== binding || !this.active) return;
             }
-            await service.printFromHtml(this.history.innerHTML, { title: this.snapshot.title, locale: this.options.locale });
+            const html = Array.from(this.history.children)
+                .filter(node => !(node instanceof HTMLElement && node.dataset.historyAnchor))
+                .map(node => node.outerHTML).join('');
+            await service.printFromHtml(html, { title: this.snapshot.title, locale: this.options.locale });
         }
         finally { service.destroy(); }
     }
@@ -780,7 +825,7 @@ export class ChatController implements ChatView {
     }
     scrollHistory(position: 'start' | 'end'): void {
         if (this.closed) return;
-        if (position === 'end') this.scroll.forceScrollToBottom(); else {this.scroll.pauseAutoScroll(); this.history.scrollTop = 0;}
+        if (position === 'end') {this.scrollBottom.hidden = true; this.scroll.forceScrollToBottom();} else {this.scroll.pauseAutoScroll(); this.history.scrollTop = 0;}
     }
     openPrompts(): void {if (!this.closed && this.active) this.promptsButton.click();}
     setAllCollapsed(collapsed: boolean): void {if (!this.closed) this.disclosure.setAllCollapsed(collapsed);}

@@ -129,3 +129,19 @@ it('reacquires re-mounted history rows even when the prompts did not change', as
     expect(f.button('[aria-current]').dataset.promptId).toBe('question-1');
     expect(f.getRows).toHaveBeenCalledTimes(2);
 });
+
+it('stays open on outside clicks when docked in a wide workspace', () => {
+    const root = document.createElement('div'), workspace = document.createElement('div');
+    const history = document.createElement('div'), trigger = document.createElement('button');
+    root.append(trigger, workspace); workspace.append(history); document.body.append(root);
+    const nav = new PromptNavigator({root, panelParent: workspace, history, trigger,
+        isDocked: () => true, getRows: () => [], reveal: () => null, locale: 'en'});
+    trigger.click();
+    expect(nav.isVisible).toBe(true);
+    expect(workspace.querySelector('.llm-prompt-nav')).not.toBeNull();
+    history.dispatchEvent(new Event('pointerdown', {bubbles: true}));
+    expect(nav.isVisible).toBe(true);
+    nav.close(false);
+    expect(nav.isVisible).toBe(false);
+    nav.destroy();
+});

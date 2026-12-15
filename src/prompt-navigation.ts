@@ -13,6 +13,8 @@ export interface PromptNavigationOptions {
     readonly root: HTMLElement;
     readonly history: HTMLElement;
     readonly trigger: HTMLButtonElement;
+    readonly panelParent?: HTMLElement;
+    readonly isDocked?: () => boolean;
     readonly locale?: 'zh-CN' | 'en';
     readonly translate?: Translation;
     readonly presentButton?: (button: HTMLButtonElement, action: string) => void;
@@ -53,7 +55,7 @@ export class PromptNavigator {
         this.panel.id = `llm-prompt-navigation-${randomUUID()}`;
         this.trigger.setAttribute('aria-controls', this.panel.id);
         this.panel.setAttribute('role', 'region'); this.panel.setAttribute('aria-label', this.t('prompts'));
-        this.panel.innerHTML = templates.shell(this.t); workspace.append(this.panel);
+        this.panel.innerHTML = templates.shell(this.t); (options.panelParent ?? workspace).append(this.panel);
         this.outline = new OutlineView({label: this.t('prompts'), emptyLabel: this.t('promptEmpty'), errorLabel: this.t('promptUnavailable'),
             expandLabel: this.t('prompts'), collapseLabel: this.t('promptClose'), select: id => this.select(id),
             onDiagnostic: event => {console[event.result === 'failure' ? 'warn' : 'debug']('[PromptOutline]', event);}});
@@ -76,6 +78,7 @@ export class PromptNavigator {
 
     private listenWhileOpen(): void {
         this.openEvents.add(document, 'pointerdown', event => {
+            if (this.options.isDocked?.()) return;
             if (!this.panel.contains(event.target as Node) && !this.trigger.contains(event.target as Node)) this.close(false);
         });
         this.openEvents.add(this.options.root, 'keydown', event => this.keydown(event as KeyboardEvent));

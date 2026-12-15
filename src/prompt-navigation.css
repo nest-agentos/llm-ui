@@ -98,6 +98,29 @@
     .llm-prompt-nav__search { font-size: 16px; }
 }
 
+@container llm-chat (max-width: 640px) {
+    .llm-prompt-nav { top: auto; bottom: 8px; right: 8px; width: calc(100% - 16px); height: min(70%, 560px); max-height: min(70%, 560px); border-radius: 16px; }
+    .llm-prompt-nav button { min-height: 36px; }
+    .llm-prompt-nav__search { font-size: 16px; }
+}
+
+@container llm-chat (min-width: 1280px) {
+    .llm-chat__workspace > .llm-prompt-nav:not([hidden]) {
+        position: static;
+        top: auto;
+        right: auto;
+        z-index: auto;
+        flex: 0 0 300px;
+        width: 300px;
+        height: auto;
+        max-height: none;
+        border: 0;
+        border-inline-start: 1px solid var(--llm-prompt-border);
+        border-radius: 0;
+        box-shadow: none;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .llm-prompt-nav-target { animation: none; outline: 1px solid var(--llm-prompt-accent); }
 }

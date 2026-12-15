@@ -1412,3 +1412,54 @@ it('inserts reviewed OCR attachments and text together, retaining the source att
     expect(view.getDraft().attachments.map(a=>a.file.id)).toEqual(['asset','new']);
     expect(upload).toHaveBeenCalledOnce();
 });
+
+it('renders the earlier button inside the top of history without displacing direct message children', async () => {
+    const loadEarlier = vi.fn().mockRejectedValueOnce(new Error('PAGE_UNAVAILABLE')).mockResolvedValueOnce(undefined);
+    const host = fixture({actions: {loadEarlier}});
+    host.publish({hasEarlier: true, messages: [user('m1')]});
+    await host.open();
+    const history = host.host.querySelector('.llm-chat__history')!;
+    const bar = history.firstElementChild as HTMLElement;
+    expect(bar.className).toBe('llm-chat__earlier-bar');
+    expect(bar.hidden).toBe(false);
+    expect(history.children[1]?.getAttribute('data-message-id')).toBe('user-1');
+    const button = bar.querySelector<HTMLButtonElement>('.llm-chat__earlier')!;
+    button.click();
+    await vi.waitFor(() => expect(bar.querySelector('.llm-chat__earlier-error')?.textContent).toContain('PAGE_UNAVAILABLE'));
+    button.click();
+    await vi.waitFor(() => expect(loadEarlier).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(bar.querySelector('.llm-chat__earlier-error')?.textContent).toBe(''));
+    host.publish({hasEarlier: false});
+    expect(bar.hidden).toBe(true);
+});
+
+it('shows the scroll-to-bottom button only when scrolled up and hides it when clicked', async () => {
+    const host = fixture(); host.publish({messages: [user('m1')]});
+    await host.open();
+    const history = host.host.querySelector<HTMLElement>('.llm-chat__history')!;
+    const scrollBottom = host.host.querySelector<HTMLButtonElement>('.llm-chat__scroll-bottom')!;
+    expect(scrollBottom.hidden).toBe(true);
+    Object.defineProperty(history, 'clientHeight', {value: 400, configurable: true});
+    Object.defineProperty(history, 'scrollHeight', {value: 1200, configurable: true});
+    history.dispatchEvent(new Event('scroll'));
+    history.dispatchEvent(new Event('wheel'));
+    history.scrollTop = 200;
+    history.dispatchEvent(new Event('scroll'));
+    expect(scrollBottom.hidden).toBe(false);
+    scrollBottom.click();
+    expect(scrollBottom.hidden).toBe(true);
+});
+
+it('toggles wide reading layout width from the header menu', async () => {
+    const host = fixture(); await host.open();
+    const root = host.host.querySelector<HTMLElement>('.llm-chat')!;
+    const toggle = host.host.querySelector<HTMLButtonElement>('[data-chat-action="layoutWidth"]')!;
+    expect(root.dataset.layoutWidth).toBeUndefined();
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    toggle.click();
+    expect(root.dataset.layoutWidth).toBe('wide');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    toggle.click();
+    expect(root.dataset.layoutWidth).toBeUndefined();
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+});
