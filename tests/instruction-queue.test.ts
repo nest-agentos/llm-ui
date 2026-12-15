@@ -220,3 +220,16 @@ it('accepts same-revision progress evidence and never treats heartbeat updates a
         expect(f.host.dataset.attention).toBe('false');
     } finally {vi.useRealTimers();}
 });
+
+it('exposes paused and item state attributes for prominent warning and error styling', () => {
+    const f = setup({initiallyCollapsed: true});
+    f.view.update({...f.queue, revision: 8, paused: true});
+    expect(f.host.dataset.paused).toBe('true');
+    expect(f.host.dataset.state).toBe('pending');
+    expect(f.host.querySelector('li[data-instruction="a"]')?.getAttribute('data-state')).toBe('pending');
+    f.view.update({...f.queue, revision: 9, paused: false, items: [{...f.queue.items[0], state: 'failed', error: 'Boom'}]});
+    expect(f.host.dataset.paused).toBe('false');
+    expect(f.host.dataset.attention).toBe('true');
+    expect(f.host.dataset.state).toBe('failed');
+    expect(f.host.querySelector('li[data-instruction="a"]')?.getAttribute('data-state')).toBe('failed');
+});

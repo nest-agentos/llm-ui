@@ -114,6 +114,8 @@ export class InstructionQueueView {
             ? this.options.labels.states[state] : queue.reason && this.options.labels.reasons?.[queue.reason]
                 || (queue.paused ? this.options.labels.paused : this.options.labels.states[state]);
         this.element.dataset.attention = String(this.attention(queue) || !!this.error || !!queue.recovery?.required || ['failed', 'uncertain'].includes(state));
+        this.element.dataset.paused = String(queue.paused);
+        this.element.dataset.state = state;
         return `<button type="button" class="llm-instruction-queue__toggle" data-action="toggle" aria-controls="${this.bodyId}">
             ${this.options.toggleIcon ?? ''}<strong>${escapeHTML(this.options.labels.title)} · ${queue.items.length}</strong>
             <span class="llm-instruction-queue__status" aria-live="polite">${escapeHTML(status)}</span></button>
@@ -150,7 +152,7 @@ export class InstructionQueueView {
     private row(item: InstructionQueueSnapshot['items'][number], index: number): string {
         const pending = item.state === 'pending', waiting = this.queue!.items.filter(entry => entry.state === 'pending');
         const position = waiting.findIndex(entry => entry.id === item.id);
-        return `<li data-instruction="${escapeHTML(item.id)}"><label><input type="checkbox" data-select="${escapeHTML(item.id)}"
+        return `<li data-instruction="${escapeHTML(item.id)}" data-state="${item.state}"><label><input type="checkbox" data-select="${escapeHTML(item.id)}"
             ${this.selected.has(item.id) ? 'checked' : ''} ${!pending || this.busy || this.readOnly ? 'disabled' : ''}>
             ${this.content(item)}</label>
             <span class="llm-instruction-queue__meta">${index + 1} · ${escapeHTML(this.queue?.recovery?.required && this.queue.recovery.id === item.id ? this.options.labels.recoveryRequired ?? this.options.labels.states[item.state] : this.options.labels.states[item.state])}${item.targetLabel || item.agentId ? ` · ${escapeHTML(item.targetLabel ?? item.agentId!)}` : ''}${item.files.length ? ` · ${item.files.length} ${escapeHTML(this.options.labels.attachments)}` : ''}</span>

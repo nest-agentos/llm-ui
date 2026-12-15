@@ -24,7 +24,22 @@
 .llm-chat__arguments { margin-block: 8px; }
 .llm-chat__arguments label { display: grid; gap: 4px; }
 .llm-chat__argument-input { font-family: monospace; }
-.llm-chat__error, .llm-chat__argument-error, .llm-chat__validation { color: #d24444; margin: 4px 0; font-size: .85rem; }
+.llm-chat__error, .llm-chat__argument-error, .llm-chat__validation {
+    color: var(--llm-color-error, #b42318); margin: 4px 0; font-size: .85rem; font-weight: 500;
+    padding: 6px 10px; border-radius: 6px;
+    border: 1px solid color-mix(in srgb, var(--llm-color-error, #b42318) 35%, transparent);
+    background: color-mix(in srgb, var(--llm-color-error, #b42318) 9%, var(--llm-bg-primary, Canvas));
+}
+.llm-chat__operations { max-width: var(--llm-chat-width); width: calc(100% - 32px); margin: 0 auto; }
+.llm-chat__operations:empty { display: none; }
+.llm-chat__operations > p {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; padding: 8px 12px;
+    border-radius: 8px; font-size: .85rem; font-weight: 500;
+    color: var(--llm-color-warning, #b45309);
+    border: 1px solid color-mix(in srgb, var(--llm-color-warning, #d97706) 40%, transparent);
+    border-inline-start: 3px solid var(--llm-color-warning, #d97706);
+    background: color-mix(in srgb, var(--llm-color-warning, #d97706) 10%, var(--llm-bg-primary, Canvas));
+}
 .llm-chat__interactions { max-height: 35vh; overflow: auto; }
 .llm-chat__interaction { max-width: var(--llm-chat-width, 780px); margin: 8px auto; padding: 12px; border: 1px solid var(--llm-chat-border, #d8dce3); border-radius: 8px; overflow-wrap: anywhere; }
 .llm-chat__interaction pre, .llm-chat__interaction > p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -74,6 +89,7 @@
 
 
 .llm-instruction-queue {
+    --llm-queue-surface: var(--llm-bg-primary, Canvas);
     box-sizing: border-box;
     flex: 0 1 100%;
     width: 100%;
@@ -83,31 +99,73 @@
     overflow: auto;
     padding: 8px 12px;
     border-top: 1px solid var(--llm-border-color, #d0d0d0);
+    background: var(--llm-queue-surface);
     font-size: 12px;
 }
 .llm-instruction-queue[hidden] { display: none; }
+.llm-instruction-queue[data-paused="true"] {
+    --llm-queue-surface: color-mix(in srgb, var(--llm-color-warning, #d97706) 10%, var(--llm-bg-primary, Canvas));
+    border-top-color: color-mix(in srgb, var(--llm-color-warning, #d97706) 45%, transparent);
+    border-inline-start: 3px solid var(--llm-color-warning, #d97706);
+}
+.llm-instruction-queue[data-attention="true"] {
+    --llm-queue-surface: color-mix(in srgb, var(--llm-color-error, #b42318) 10%, var(--llm-bg-primary, Canvas));
+    border-top-color: color-mix(in srgb, var(--llm-color-error, #b42318) 45%, transparent);
+    border-inline-start: 3px solid var(--llm-color-error, #b42318);
+}
 .llm-instruction-queue[data-collapsed="true"] { padding-block: 0; max-height: none; overflow: hidden; flex-basis: auto; }
-.llm-instruction-queue .llm-instruction-queue__toggle { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; padding: 4px 0; border: 0; background: var(--llm-bg-primary, Canvas); text-align: start; font: inherit; }
+.llm-instruction-queue .llm-instruction-queue__toggle { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 34px; padding: 4px 0; border: 0; background: var(--llm-queue-surface); text-align: start; font: inherit; }
 .llm-instruction-queue__toggle strong { flex-shrink: 0; }
-.llm-instruction-queue__status { min-width: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--llm-text-secondary, #666); }
-.llm-instruction-queue[data-attention="true"] .llm-instruction-queue__status { color: var(--llm-color-error, #b42318); }
+.llm-instruction-queue__status {
+    min-width: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 2px 8px; border-radius: 999px; font-weight: 600;
+    color: var(--llm-text-secondary, #666);
+    background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.llm-instruction-queue[data-paused="true"] .llm-instruction-queue__status {
+    color: var(--llm-color-warning, #b45309);
+    background: color-mix(in srgb, var(--llm-color-warning, #d97706) 18%, transparent);
+}
+.llm-instruction-queue[data-attention="true"] .llm-instruction-queue__status {
+    color: var(--llm-color-error, #b42318);
+    background: color-mix(in srgb, var(--llm-color-error, #b42318) 16%, transparent);
+}
 .llm-instruction-queue__body[hidden] { display: none !important; }
 @media (max-width: 600px) { .llm-instruction-queue .llm-instruction-queue__toggle { min-height: 44px; } }
 .llm-instruction-queue header, .llm-instruction-queue__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
-.llm-instruction-queue header { position: sticky; top: 32px; z-index: 1; padding-block: 4px; background: var(--llm-bg-primary, Canvas); }
+.llm-instruction-queue header { position: sticky; top: 34px; z-index: 1; padding-block: 4px; background: var(--llm-queue-surface); }
 @media (max-width: 600px) { .llm-instruction-queue header { top: 44px; } }
 .llm-instruction-queue header strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.llm-instruction-queue button[data-action="resume"]:not(:disabled) {
+    background: var(--llm-color-warning, #d97706); border-color: var(--llm-color-warning, #d97706); color: #fff; font-weight: 600;
+}
 .llm-instruction-queue ol { list-style: none; padding: 0; margin: 0; }
-.llm-instruction-queue li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--llm-border-color, #d0d0d0); }
+.llm-instruction-queue li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 4px; border-bottom: 1px solid var(--llm-border-color, #d0d0d0); }
+.llm-instruction-queue li[data-state="failed"], .llm-instruction-queue li[data-state="uncertain"] {
+    padding-inline-start: 8px;
+    border-inline-start: 2px solid var(--llm-color-error, #b42318);
+    background: color-mix(in srgb, var(--llm-color-error, #b42318) 6%, transparent);
+}
 .llm-instruction-queue label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; flex: 1 1 55%; min-width: 0; gap: 6px; }
 .llm-instruction-queue__text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
 .llm-instruction-queue button { min-height: 28px; cursor: pointer; background: transparent; border: 1px solid var(--llm-border-color, #d0d0d0); border-radius: 4px; color: inherit; }
 .llm-instruction-queue button svg { width: 14px; height: 14px; }
 .llm-instruction-queue button:disabled { cursor: default; opacity: .45; }
 .llm-instruction-queue__hint, .llm-instruction-queue__meta { min-width: 0; overflow-wrap: anywhere; color: var(--llm-text-secondary, #666); }
+.llm-instruction-queue[data-paused="true"] .llm-instruction-queue__hint { color: var(--llm-color-warning, #b45309); font-weight: 600; }
 .llm-instruction-queue__reason, .llm-instruction-queue__error { flex-basis: 100%; overflow-wrap: anywhere; }
+.llm-instruction-queue__reason {
+    margin: 4px 0; padding: 6px 10px; border-radius: 6px; font-weight: 500;
+    color: var(--llm-color-warning, #b45309);
+    background: color-mix(in srgb, var(--llm-color-warning, #d97706) 14%, transparent);
+}
 .llm-instruction-queue__error:empty { display: none; }
-.llm-instruction-queue__error { color: var(--llm-color-error, #b42318); }
+.llm-instruction-queue__error {
+    margin: 4px 0; padding: 6px 10px; border-radius: 6px; font-weight: 500;
+    color: var(--llm-color-error, #b42318);
+    border: 1px solid color-mix(in srgb, var(--llm-color-error, #b42318) 32%, transparent);
+    background: color-mix(in srgb, var(--llm-color-error, #b42318) 12%, var(--llm-bg-primary, Canvas));
+}
 
 .llm-instruction-queue__editor { box-sizing: border-box; grid-column: 2; width: 100%; min-width: 0; min-height: 64px; resize: vertical; font: inherit; color: inherit; background: var(--llm-bg-primary, transparent); border: 1px solid var(--llm-border-color, #d0d0d0); border-radius: 4px; }
 
